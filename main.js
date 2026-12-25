@@ -1,0 +1,1643 @@
+import * as THREE from 'three';
+import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { GameAudio } from './audio.js?v=6';
+import { buildGrandHorKhamComplex } from './buildings.js?v=6';
+import { EntityManager, createHeadgear } from './entities.js?v=6';
+import { WildlifeManager } from './wildlife.js';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=6';
+import { buildHorseMesh } from './mounts.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { VFXManager } from './vfx.js?v=6';
+import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
+import { loadAllExternalAssets } from './assets_loader.js';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=6';
+
+// ============================================================================
+// 1. FALLBACK PROCEDURAL TEXTURES
+// ============================================================================
+function createCanvasTexture(size, drawFn, repeatX = 1, repeatY = 1) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  drawFn(ctx, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+const textures = {
+  grass: createCanvasTexture(512, (ctx, s) => {
+    ctx.fillStyle = '#2d4521';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 14000; i++) {
+      ctx.fillStyle = `rgb(${32 + Math.floor(Math.random() * 34)},${55 + Math.floor(Math.random() * 48)},${18 + Math.floor(Math.random() * 20)})`;
+      ctx.fillRect(Math.random() * s, Math.random() * s, 2 + Math.random() * 2, 2 + Math.random() * 4);
+    }
+  }, 40, 40),
+  plaster: createCanvasTexture(512, (ctx, s) => {
+    ctx.fillStyle = '#f3efe6';
+    ctx.fillRect(0, 0, s, s);
+  }, 6, 2),
+  thaiRoof: createCanvasTexture(512, (ctx, s) => {
+    ctx.fillStyle = '#8a1414';
+    ctx.fillRect(0, 0, s, s);
+  }, 4, 3),
+  goldLeaf: createCanvasTexture(256, (ctx, s) => {
+    ctx.fillStyle = '#d9a432';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 3500; i++) {
+      ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255, 238, 160, 0.38)' : 'rgba(155, 102, 16, 0.32)';
+      ctx.fillRect(Math.random() * s, Math.random() * s, 4, 4);
+    }
+  }, 3, 3),
+  courtyard: createCanvasTexture(512, (ctx, s) => {
+    ctx.fillStyle = '#cfc7b8';
+    ctx.fillRect(0, 0, s, s);
+  }, 18, 18),
+};
+
+// ============================================================================
+// 2. SCENE, RENDERER (FULL HD / HiDPI), CAMERA & LIGHTING
+// ============================================================================
+const container = document.getElementById('canvas-container');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.1, 650);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(1); // Locked 1x pixel ratio for silky smooth 60 FPS!
+renderer.shadowMap.enabled = false; // Zero shadow-pass overhead = 10x faster on all GPUs!
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+container.appendChild(renderer.domElement);
+
+const sky = new Sky();
+sky.scale.setScalar(1000);
+scene.add(sky);
+
+const cosmicSkyDome = createCosmicSkyDome();
+scene.add(cosmicSkyDome);
+
+const fog = new THREE.FogExp2(0xd9a878, 0.0046);
+scene.fog = fog;
+
+const sunLight = new THREE.DirectionalLight(0xffcf87, 3.1);
+sunLight.shadow.camera.near = 10;
+sunLight.shadow.camera.far = 360;
+const shadowD = 140;
+sunLight.shadow.camera.left = -shadowD;
+sunLight.shadow.camera.right = shadowD;
+sunLight.shadow.camera.top = shadowD;
+sunLight.shadow.camera.bottom = -shadowD;
+sunLight.shadow.bias = -0.0005;
+scene.add(sunLight);
+
+const hemiLight = new THREE.HemisphereLight(0xffdfb0, 0x2c3b22, 0.9);
+scene.add(hemiLight);
+
+const flashlight = new THREE.SpotLight(0xfff4d6, 0, 58, Math.PI / 5.5, 0.45, 1.4);
+camera.add(flashlight);
+camera.add(flashlight.target);
+flashlight.target.position.set(0, 0, -1);
+scene.add(camera);
+
+// ============================================================================
+// 3. DEFORMABLE TERRAIN (REAL-TIME CRATERS!)
+// ============================================================================
+const craters = [];
+function trailCenterX(z) {
+  if (z < -6) return 0;
+  return Math.sin(z * 0.055) * 8.0 + Math.sin(z * 0.022) * 4.0;
+}
+
+function getBaseTerrainHeight(x, z) {
+  const palaceMaskX = THREE.MathUtils.smoothstep(Math.abs(x), 54, 76);
+  const palaceMaskZ = z < -6 ? THREE.MathUtils.smoothstep(z, -20, -4) : 1.0;
+  const palaceBlend = Math.max(palaceMaskX, palaceMaskZ);
+  let h = Math.sin(x * 0.035) * Math.cos(z * 0.032) * 3.5 + Math.sin(x * 0.08 + z * 0.06) * 1.0;
+  const distToTrail = Math.abs(x - trailCenterX(z));
+  if (z > -20) {
+    const trailFlatten = 1.0 - THREE.MathUtils.smoothstep(distToTrail, 2.5, 8.0);
+    h = THREE.MathUtils.lerp(h, Math.max(0.2, h * 0.15), trailFlatten);
+  }
+  return THREE.MathUtils.lerp(0.8, Math.max(-1.0, h), palaceBlend);
+}
+
+function getTerrainHeight(x, z) {
+  let y = getBaseTerrainHeight(x, z);
+  for (let i = 0; i < craters.length; i++) {
+    const c = craters[i];
+    const d = Math.hypot(x - c.x, z - c.z);
+    if (d < c.radius * 1.25) {
+      const t = d / c.radius;
+      if (t < 1.0) y -= Math.cos(t * Math.PI * 0.5) * c.depth;
+      else y += Math.sin(((t - 1.0) / 0.25) * Math.PI) * c.depth * 0.22;
+    }
+  }
+  return y;
+}
+
+const terrainGeo = new THREE.PlaneGeometry(320, 320, 108, 108); // High-res deformable terrain!
+terrainGeo.rotateX(-Math.PI / 2);
+const posAttr = terrainGeo.attributes.position;
+const colAttr = new THREE.Float32BufferAttribute(new Float32Array(posAttr.count * 3), 3);
+const cGrass = new THREE.Color(0x3b5829), cTrail = new THREE.Color(0x8c7355), cPlaza = new THREE.Color(0xbdb4a2), tmpCol = new THREE.Color();
+
+for (let i = 0; i < posAttr.count; i++) {
+  const x = posAttr.getX(i), z = posAttr.getZ(i);
+  posAttr.setY(i, getBaseTerrainHeight(x, z));
+  const inPalace = Math.abs(x) < 55 && z < -10 && z > -116;
+  const distTrail = Math.abs(x - trailCenterX(z));
+  if (inPalace) tmpCol.copy(cPlaza);
+  else if (z > -16 && distTrail < 4.2) tmpCol.copy(cTrail).lerp(cGrass, THREE.MathUtils.smoothstep(distTrail, 1.8, 4.2));
+  else tmpCol.copy(cGrass);
+  colAttr.setXYZ(i, tmpCol.r, tmpCol.g, tmpCol.b);
+}
+terrainGeo.setAttribute('color', colAttr);
+terrainGeo.computeVertexNormals();
+
+const terrainMesh = new THREE.Mesh(
+  terrainGeo,
+  new THREE.MeshStandardMaterial({ map: textures.grass, vertexColors: true, roughness: 0.92 })
+);
+terrainMesh.receiveShadow = true;
+scene.add(terrainMesh);
+
+function createTerrainCratersBatch(craterSpecs) {
+  if (!craterSpecs || craterSpecs.length === 0) return;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < craterSpecs.length; i++) {
+    const s = craterSpecs[i];
+    const cx = s.center.x;
+    const cz = s.center.z;
+    const rMax = s.radius * 1.25;
+    craters.push({ x: cx, z: cz, radius: s.radius, depth: s.depth });
+    if (cx - rMax < minX) minX = cx - rMax;
+    if (cx + rMax > maxX) maxX = cx + rMax;
+    if (cz - rMax < minZ) minZ = cz - rMax;
+    if (cz + rMax > maxZ) maxZ = cz + rMax;
+  }
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const vx = posAttr.getX(i), vz = posAttr.getZ(i);
+    if (vx < minX || vx > maxX || vz < minZ || vz > maxZ) continue;
+    let affected = false;
+    let maxScorch = 0;
+    for (let j = 0; j < craterSpecs.length; j++) {
+      const s = craterSpecs[j];
+      const d = Math.hypot(vx - s.center.x, vz - s.center.z);
+      if (d < s.radius * 1.25) {
+        affected = true;
+        const sc = 1 - Math.min(1, d / s.radius);
+        if (sc > maxScorch) maxScorch = sc;
+      }
+    }
+    if (affected) {
+      posAttr.setY(i, getTerrainHeight(vx, vz));
+      colAttr.setXYZ(
+        i,
+        THREE.MathUtils.lerp(colAttr.getX(i), 0.14, maxScorch * 0.85),
+        THREE.MathUtils.lerp(colAttr.getY(i), 0.11, maxScorch * 0.85),
+        THREE.MathUtils.lerp(colAttr.getZ(i), 0.09, maxScorch * 0.85)
+      );
+    }
+  }
+  posAttr.needsUpdate = true;
+  colAttr.needsUpdate = true;
+  terrainGeo.computeVertexNormals();
+  if (palace && palace.updateCourtyardCraters) {
+    palace.updateCourtyardCraters(getTerrainHeight, craterSpecs);
+  }
+}
+
+function createTerrainCrater(center, radius = 7.5, depth = 2.2) {
+  createTerrainCratersBatch([{ center, radius, depth }]);
+}
+
+// ============================================================================
+// 4. ASYNC WORLD INITIALIZATION WITH ALL REAL POLY HAVEN & GLB MODELS
+// ============================================================================
+let palace = null;
+let ayutthaya = null;
+let entities = null;
+let wildlife = null;
+let playerAvatar = null;
+let beamChargeState = null;
+let suryaChargeState = null;
+let cosmicSkyFade = 0;
+let savedPresetBeforeSurya = 'golden';
+const destructibleTrees = [];
+const treeCountEl = document.getElementById('tree-count');
+const killCountEl = document.getElementById('kill-count');
+const destroyCountEl = document.getElementById('destroy-count');
+const allyCountEl = document.getElementById('ally-count');
+const songBar = document.getElementById('song-bar');
+const songLyric = document.getElementById('song-lyric');
+const eventToast = document.getElementById('event-toast');
+const screenFlash = document.getElementById('screen-flash');
+const btnStart = document.getElementById('btn-start');
+
+let kills = 0, destroyedBuildings = 0, destroyedTrees = 0, shakeIntensity = 0, toastTimer = null;
+
+function getWalkableGroundY(x, z) {
+  if (ayutthaya?.isOnBridge && ayutthaya.isOnBridge(x, z)) return 0.95;
+  if (palace) {
+    const structY = palace.getStructureFloorY(x, z);
+    if (structY !== null) return structY;
+  }
+  return getTerrainHeight(x, z);
+}
+
+const audio = new GameAudio();
+const vfx = new VFXManager(scene, getWalkableGroundY);
+audio.onLyricChange = (line) => { songLyric.textContent = line; };
+
+function showToast(msg) {
+  eventToast.textContent = msg;
+  eventToast.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => eventToast.classList.add('hidden'), 2600);
+}
+function flashScreen(color, opacity = 0.45) {
+  screenFlash.style.background = color;
+  screenFlash.style.opacity = opacity;
+  setTimeout(() => { screenFlash.style.opacity = 0; }, 110);
+}
+
+// First-person weapon holder
+const weaponHolder = new THREE.Group();
+camera.add(weaponHolder);
+const swordVM = createDetailedThaiSword(0.82);
+swordVM.position.set(0.42, -0.36, -0.68);
+swordVM.rotation.set(-0.35, -0.25, 0.18);
+weaponHolder.add(swordVM);
+
+let gunVM = createDetailedFlintlockGun(0.95);
+gunVM.position.set(0.32, -0.28, -0.58);
+gunVM.visible = false;
+let muzzleFlash = gunVM.getObjectByName('muzzleFlash');
+weaponHolder.add(gunVM);
+
+const orbVM = new THREE.Mesh(
+  new THREE.SphereGeometry(0.11, 14, 14),
+  new THREE.MeshBasicMaterial({ color: 0x7df3ff, transparent: true, opacity: 0.85 })
+);
+orbVM.position.set(0.38, -0.28, -0.62);
+orbVM.visible = false;
+weaponHolder.add(orbVM);
+
+// Weapon 5: Royal Golden Bow (ธนูหลวง — unlocked after seizing the throne!)
+const bowVM = new THREE.Group();
+const bowBody = createDetailedBow(0.75);
+bowBody.rotation.z = 0.15;
+bowVM.add(bowBody);
+const nockedArrow = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.012, 0.012, 0.9, 6),
+  new THREE.MeshBasicMaterial({ color: 0xffe484 })
+);
+nockedArrow.rotation.x = Math.PI / 2;
+nockedArrow.position.set(0, 0, -0.2);
+bowVM.add(nockedArrow);
+bowVM.position.set(0.36, -0.24, -0.58);
+bowVM.visible = false;
+weaponHolder.add(bowVM);
+
+// Weapon 6: Surya Chakra (สุริยจักร — พรสุริยเทพ!)
+const suryaChakraVM = createSuryaChakraModel(0.22);
+suryaChakraVM.group.position.set(0.34, -0.22, -0.58);
+suryaChakraVM.group.rotation.x = Math.PI / 2;
+suryaChakraVM.group.visible = false;
+weaponHolder.add(suryaChakraVM.group);
+
+let royalGearUnlocked = false;
+let playerHorse = null;
+let isRidingHorse = false;
+const playerArrows = [];
+
+// Weapon Lightning Infusion Visuals (Press R!)
+let weaponInfused = false;
+const infuseSparks = new THREE.Group();
+for (let i = 0; i < 6; i++) {
+  const sp = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.032, 0),
+    new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xffffff : 0x6bf0ff })
+  );
+  infuseSparks.add(sp);
+}
+infuseSparks.visible = false;
+weaponHolder.add(infuseSparks);
+
+let activeWeapon = 1, weaponAnim = 0;
+function selectWeapon(num) {
+  if (num === 5 && !royalGearUnlocked) {
+    showToast('🏹 ยึดบัลลังก์ (กด G) เพื่อปลดล็อกธนูหลวงและม้าทรง!');
+    return;
+  }
+  activeWeapon = num;
+  swordVM.visible = num === 1;
+  gunVM.visible = num === 2;
+  orbVM.visible = num === 3 || num === 4;
+  bowVM.visible = num === 5;
+  suryaChakraVM.group.visible = num === 6;
+  if (num === 3) orbVM.material.color.setHex(0x7df3ff);
+  if (num === 4) orbVM.material.color.setHex(0xff5a1f);
+  [1, 2, 3, 4, 5, 6].forEach((n) => {
+    const el = document.getElementById(`slot-${n}`);
+    if (el) el.classList.toggle('selected', n === num);
+  });
+}
+
+function updateWeaponSlotLabels() {
+  const s1 = document.querySelector('#slot-1 .power-name');
+  const s2 = document.querySelector('#slot-2 .power-name');
+  const s3 = document.querySelector('#slot-3 .power-name');
+  const s4 = document.querySelector('#slot-4 .power-name');
+  const s5 = document.querySelector('#slot-5 .power-name');
+  if (weaponInfused) {
+    if (s1) s1.textContent = '⚔️🔥 ดาบเพลิงสายฟ้า';
+    if (s2) s2.textContent = '🔫⚡ ปืนสายฟ้าแผ่';
+    if (s3) s3.textContent = '⚡⚡ มหาบีมสายฟ้าล้างเมือง';
+    if (s4) s4.textContent = '☄️🔥 อุกาบาตฝนเพลิงยักษ์';
+    if (s5) s5.textContent = '🏹⚡ ธนูศักดิ์สิทธิ์ (สายฟ้าพระอินทร์)';
+  } else {
+    if (s1) s1.textContent = '⚔️ ดาบหลวง';
+    if (s2) s2.textContent = '🔫 ปืนคาบศิลา';
+    if (s3) s3.textContent = '⚡ สายฟ้าฟาด';
+    if (s4) s4.textContent = '☄️ พลังทำลายล้าง';
+    if (s5) s5.textContent = '🏹 ธนูหลวง';
+  }
+}
+
+function toggleWeaponInfusion() {
+  weaponInfused = !weaponInfused;
+  infuseSparks.visible = weaponInfused;
+  updateWeaponSlotLabels();
+  if (weaponInfused) {
+    audio.playLightning();
+    flashScreen('rgba(100, 235, 255, 0.35)', 0.35);
+    showToast('⚡ เติมพลังสายฟ้าใส่อาวุธแล้ว! (3: มหาบีมล้างเมือง / 4: ฝนเพลิงอุกาบาตยักษ์)');
+  } else {
+    showToast('ปิดพลังสายฟ้าเคลือบอาวุธ');
+  }
+}
+
+function seededRand(seed) {
+  let s = seed;
+  return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+}
+
+let instTrunk = null, instCanopy1 = null, instCanopy2 = null;
+const dummyTree = new THREE.Object3D();
+
+function destroyTreesInRadius(center, radius) {
+  let changed = false;
+  for (let i = 0; i < destructibleTrees.length; i++) {
+    const t = destructibleTrees[i];
+    if (!t.alive) continue;
+    if (Math.hypot(t.x - center.x, t.z - center.z) <= radius) {
+      t.alive = false;
+      destroyedTrees++;
+      treeCountEl.textContent = destroyedTrees;
+      dummyTree.position.set(0, -100, 0);
+      dummyTree.scale.set(0, 0, 0);
+      dummyTree.updateMatrix();
+      instTrunk.setMatrixAt(i, dummyTree.matrix);
+      instCanopy1.setMatrixAt(i, dummyTree.matrix);
+      instCanopy2.setMatrixAt(i, dummyTree.matrix);
+      vfx.spawnTreeDestruction(new THREE.Vector3(t.x, t.y, t.z));
+      changed = true;
+    }
+  }
+  if (changed && instTrunk) {
+    instTrunk.instanceMatrix.needsUpdate = true;
+    instCanopy1.instanceMatrix.needsUpdate = true;
+    instCanopy2.instanceMatrix.needsUpdate = true;
+  }
+}
+
+async function initWorld() {
+  btnStart.textContent = '⏳ กำลังโหลดโมเดล 3D จริง...';
+  btnStart.disabled = true;
+
+  const externalAssets = await loadAllExternalAssets();
+  vfx.setExternalTextures(externalAssets.textures);
+
+  // Build Seated Player Sovereign Avatar for 3rd-Person Throne Camera!
+  if (externalAssets.soldierGLTF) {
+    const avatarGroup = new THREE.Group();
+    const model = SkeletonUtils.clone(externalAssets.soldierGLTF.scene);
+    model.rotation.y = Math.PI; // Face +Z away from throne backrest!
+    model.scale.setScalar(1.16);
+    const goldCrimson = new THREE.Color(0xffc436);
+    model.traverse((c) => {
+      if (c.isMesh) {
+        c.castShadow = false;
+        c.material = c.material.clone();
+        c.material.color.lerp(goldCrimson, 0.62);
+      }
+    });
+    avatarGroup.add(model);
+
+    // Initialize rest pose once via mixer.update(0), then bend legs into seated posture
+    const mixer = new THREE.AnimationMixer(model);
+    const idleClip = externalAssets.soldierGLTF.animations.find((a) => a.name === 'Idle') || externalAssets.soldierGLTF.animations[0];
+    if (idleClip) {
+      mixer.clipAction(idleClip).play();
+      mixer.update(0);
+    }
+
+    let headBone = null, rightHandBone = null;
+    let lUpLeg = null, rUpLeg = null, lLeg = null, rLeg = null;
+    model.traverse((node) => {
+      if (!node.isBone) return;
+      if (node.name.includes('Head') && !headBone) headBone = node;
+      if (node.name.includes('RightHand') && !rightHandBone) rightHandBone = node;
+      if (node.name.includes('LeftUpLeg') && !lUpLeg) lUpLeg = node;
+      if (node.name.includes('RightUpLeg') && !rUpLeg) rUpLeg = node;
+      if (node.name.includes('LeftLeg') && !lLeg) lLeg = node;
+      if (node.name.includes('RightLeg') && !rLeg) rLeg = node;
+    });
+
+    // Natural seated bend on Mixamo hips/knees
+    if (lUpLeg) lUpLeg.rotation.x = -1.45;
+    if (rUpLeg) rUpLeg.rotation.x = -1.45;
+    if (lLeg) lLeg.rotation.x = 1.45;
+    if (rLeg) rLeg.rotation.x = 1.45;
+
+    if (headBone) {
+      const crown = createHeadgear('crown');
+      crown.scale.setScalar(104); // 1.15x grand sovereign crown
+      crown.position.set(0, 8, 0);
+      headBone.add(crown);
+    }
+    if (rightHandBone) {
+      const royalSword = createDetailedThaiSword(1.05);
+      royalSword.rotation.set(Math.PI / 2, 0, 0);
+      royalSword.scale.multiplyScalar(92);
+      rightHandBone.add(royalSword);
+    }
+
+    avatarGroup.visible = false;
+    scene.add(avatarGroup);
+    playerAvatar = avatarGroup;
+  }
+
+  // Upgrade FPS Gun Viewmodel to REAL photoscanned Poly Haven Rifle!
+  if (externalAssets.models.rifle) {
+    weaponHolder.remove(gunVM);
+    gunVM = new THREE.Group();
+    const realRifle = externalAssets.models.rifle.clone(true);
+    realRifle.scale.setScalar(1.35);
+    realRifle.rotation.set(0, Math.PI / 2, 0);
+    gunVM.add(realRifle);
+    muzzleFlash = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffe484, transparent: true, opacity: 0 })
+    );
+    muzzleFlash.position.set(0, 0.14, -0.95);
+    gunVM.add(muzzleFlash);
+    gunVM.position.set(0.32, -0.34, -0.58);
+    gunVM.visible = activeWeapon === 2;
+    weaponHolder.add(gunVM);
+  }
+
+  // Build Grand Hor Kham Palace with real Poly Haven cannons, royal chair, lanterns & PBR textures!
+  palace = buildGrandHorKhamComplex(scene, textures, 0.8, externalAssets);
+
+  // Build Ayutthaya-style River Moat, Bridges & Destructible Riverside Thai Stilt Houses!
+  ayutthaya = buildAyutthayaRiverAndVillage(scene, palace.mats, 0.8);
+  ayutthaya.houses.forEach((h) => {
+    palace.destructibles.push(h);
+    if (h.colliders) h.colliders.forEach((c) => palace.colliders.push(c));
+  });
+
+  // Populate ULTRA-FAST InstancedMesh Forest (260 Destructible Trees in just 3 draw calls = 60 FPS!)
+  const rand = seededRand(2026);
+  for (let i = 0; i < 260; i++) {
+    const x = (rand() - 0.5) * 230, z = -100 + rand() * 200;
+    if (Math.abs(x) < 58 && z < -6 && z > -118) continue;
+    if (z < 20 && z > -18 && Math.abs(x) < 20) continue;
+    if (z >= -16 && Math.abs(x - trailCenterX(z)) < 7.0) continue;
+    destructibleTrees.push({ x, y: getTerrainHeight(x, z), z, s: 0.8 + rand() * 1.1, rot: rand() * Math.PI * 2, alive: true });
+  }
+
+  const tGeo = new THREE.CylinderGeometry(0.28, 0.52, 6.0, 6); tGeo.translate(0, 3.0, 0);
+  const c1Geo = new THREE.ConeGeometry(3.4, 6.4, 6); c1Geo.translate(0, 7.0, 0);
+  const c2Geo = new THREE.ConeGeometry(2.4, 5.6, 6); c2Geo.translate(0, 10.4, 0);
+  instTrunk = new THREE.InstancedMesh(tGeo, new THREE.MeshStandardMaterial({ color: 0x452e1d, roughness: 0.95 }), destructibleTrees.length);
+  instCanopy1 = new THREE.InstancedMesh(c1Geo, new THREE.MeshStandardMaterial({ color: 0x26481f, roughness: 0.88 }), destructibleTrees.length);
+  instCanopy2 = new THREE.InstancedMesh(c2Geo, new THREE.MeshStandardMaterial({ color: 0x356129, roughness: 0.84 }), destructibleTrees.length);
+  destructibleTrees.forEach((t, i) => {
+    dummyTree.position.set(t.x, t.y - 0.2, t.z);
+    dummyTree.rotation.set(0, t.rot, 0);
+    dummyTree.scale.set(t.s, t.s * 1.05, t.s);
+    dummyTree.updateMatrix();
+    instTrunk.setMatrixAt(i, dummyTree.matrix);
+    instCanopy1.setMatrixAt(i, dummyTree.matrix);
+    instCanopy2.setMatrixAt(i, dummyTree.matrix);
+  });
+  scene.add(instTrunk, instCanopy1, instCanopy2);
+
+  // Spawn Rigged GLB Characters with Tactical AI Callbacks
+  entities = new EntityManager(scene, getWalkableGroundY, audio, vfx, {
+    onKill: (enemy) => {
+      kills++;
+      killCountEl.textContent = kills;
+      if (enemy.type === 'king') showToast('👑 เจ้าหลวงหอคำสิ้นพระชนม์แล้ว!');
+    },
+    onPlayerHit: () => {
+      flashScreen('radial-gradient(circle, transparent 48%, rgba(255, 210, 75, 0.5) 100%)', 0.6);
+    },
+    onGroundImpact: (impactPos, radius, depth) => {
+      createTerrainCrater(impactPos, radius, depth);
+      destroyTreesInRadius(impactPos, radius + 2);
+    },
+    onAllyChange: (aliveAllies) => {
+      allyCountEl.textContent = aliveAllies;
+    },
+    onGateDamage: (dmg, hitPos) => {
+      if (palace?.cityGateRec && !palace.cityGateRec.destroyed) {
+        damageSpecificBuilding(palace.cityGateRec, dmg, hitPos);
+      }
+    },
+    onPurohitWallDamage: (center, radius, dmg) => {
+      // Purohit magic ONLY damages city walls, NEVER Hor Kham or props!
+      damageBuildingsInRadius(center, radius, dmg, true, false, 'magic');
+    },
+    onInvaderBuildingDamage: (center, radius, dmg, tier = 'normal') => {
+      // Invader war elephants & cannonballs destroy riverside houses & city walls (Mahabharata = divine!)
+      if (!palace) return;
+      palace.destructibles.forEach((b) => {
+        if (!b.destroyed && (b.isRiversideHouse || b.isCityWall)) {
+          if (b.worldPos.distanceTo(center) <= radius + b.radius) {
+            damageSpecificBuilding(b, dmg, center, false, tier);
+          }
+        }
+      });
+    },
+    onBossCityDamage: (center, radius, dmg, tier = 'divine') => {
+      // Mahabharata bosses destroy ALL city buildings, palaces, chedis, walls, gate & trees!
+      damageBuildingsInRadius(center, radius, dmg, false, false, tier);
+      destroyTreesInRadius(center, radius * 0.85);
+    },
+    onThroneSeized: () => {
+      // Restore full city, craters, and trees!
+      if (palace && palace.restoreFullCity) palace.restoreFullCity();
+      resetTerrainAndTrees();
+      destroyedBuildings = 0;
+      destroyCountEl.textContent = '0';
+
+      // Unlock Royal Bow (5) & spawn Royal White Warhorse (X)!
+      royalGearUnlocked = true;
+      const s5 = document.getElementById('slot-5');
+      if (s5) s5.classList.remove('locked-slot');
+      if (!playerHorse) {
+        playerHorse = buildHorseMesh(0xf5f0e6);
+        const hy = getWalkableGroundY(6.5, -58);
+        playerHorse.group.position.set(6.5, hy, -58);
+        scene.add(playerHorse.group);
+      }
+      showToast('✨ เมืองได้รับการฟื้นฟูทั้งหมด! ปลดล็อก 🏹 ธนูหลวง (กด 5) และ 🐎 ม้าทรงเจ้าหลวง (กด X)');
+    },
+    onMahabharataSpawn: () => {
+      showToast('⚡🏹 มหาสงครามมหาภารตะ! อรชุน กรรณะ อัศวัตถามา และภีษมะ ปรากฏกาย!');
+      const ytBox = document.getElementById('yt-bgm-box');
+      const ytFrame = document.getElementById('yt-bgm');
+      if (ytFrame) {
+        ytFrame.src = 'https://www.youtube.com/embed/WS-yrDtl1L8?autoplay=1&loop=1&playlist=WS-yrDtl1L8';
+      }
+      if (ytBox) ytBox.classList.remove('hidden');
+      audio.setSingerVolume(0.08);
+    },
+    showToast,
+  });
+  await entities.loadAndSpawn(palace, externalAssets, ayutthaya);
+
+  // Spawn wild forest animals (กวางป่า, เสือโคร่ง, หมูป่า)
+  wildlife = new WildlifeManager(scene, getWalkableGroundY, vfx, () => {
+    kills++;
+    killCountEl.textContent = kills;
+  });
+  wildlife.spawnAll();
+
+  applyPreset('golden');
+  btnStart.textContent = 'เข้าสู่สมรภูมิหอคำ';
+  btnStart.disabled = false;
+}
+
+// ============================================================================
+// 5. COMBAT & GOD POWERS
+// ============================================================================
+const raycaster = new THREE.Raycaster();
+function getAimTargetPoint(maxDist = 140) {
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+  const hits = raycaster.intersectObjects(scene.children, true);
+  for (let i = 0; i < hits.length; i++) {
+    const obj = hits[i].object;
+    if (obj === sky || obj.type === 'Sprite' || obj.type === 'Points' || obj.parent === weaponHolder || obj.parent?.parent === weaponHolder) continue;
+    if (hits[i].distance > 1.2 && hits[i].distance <= maxDist) return hits[i].point;
+  }
+  const dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  const fallback = camera.position.clone().addScaledVector(dir, 60);
+  fallback.y = getWalkableGroundY(fallback.x, fallback.z);
+  return fallback;
+}
+
+let lastFortressToast = 0;
+function damageSpecificBuilding(b, dmg, hitPos, silentBatch = false, tier = 'normal') {
+  if (!b || b.destroyed) return;
+  let finalDmg = dmg;
+  if (b.isFortressWall) {
+    if (tier === 'normal') {
+      finalDmg = 0;
+      if (!silentBatch) {
+        vfx.spawnSparks(hitPos || b.worldPos, 8, 9, 0xffe066);
+        const now = performance.now();
+        if (now - lastFortressToast > 2600) {
+          lastFortressToast = now;
+          showToast('🏰 กำแพงเมืองแข็งแกร่งเกินไป! อาวุธธรรมดาทำลายไม่ได้ ต้องพังประตูเมืองหรือใช้พลังเทพเจ้า!');
+        }
+      }
+      return;
+    } else if (tier === 'magic') {
+      finalDmg = dmg * 0.15;
+    }
+  } else if (palace && b === palace.cityGateRec) {
+    if (tier === 'normal') finalDmg = dmg * 0.35;
+    else if (tier === 'magic') finalDmg = dmg * 0.40;
+  }
+  b.hp -= finalDmg;
+  if (b.hp <= 0) {
+    b.destroyed = true;
+    b.group.visible = false;
+    b.colliders.forEach((c) => {
+      const idx = palace.colliders.indexOf(c);
+      if (idx !== -1) palace.colliders.splice(idx, 1);
+    });
+    destroyedBuildings++;
+    destroyCountEl.textContent = destroyedBuildings;
+    if (!silentBatch) {
+      audio.playExplosion(true);
+      vfx.spawnExplosion(b.worldPos, b.radius * 1.15, true);
+      createTerrainCrater(b.worldPos, Math.min(10, b.radius * 0.75), 1.6);
+      shakeIntensity = Math.max(shakeIntensity, 1.25);
+      showToast(b === palace.cityGateRec ? '🚪 ประตูเมืองหอคำถูกทำลายแล้ว! กองทัพบุกเข้าเมือง!' : `💥 ${b.name} พังทลายระเบิดเป็นจุณ!`);
+    }
+  } else if (!silentBatch) {
+    vfx.spawnSparks(hitPos || b.worldPos, 8, 9, 0xffaa33);
+    if (finalDmg >= 12) showToast(`🔥 ${b.name} เหลือความทนทาน ${Math.max(0, Math.round((b.hp / b.maxHp) * 100))}%`);
+  }
+}
+
+function damageBuildingsInRadius(center, radius, dmg, onlyCityWalls = false, silentBatch = false, tier = 'normal') {
+  if (!palace) return;
+  palace.destructibles.forEach((b) => {
+    if (b.destroyed) return;
+    if (onlyCityWalls && !b.isCityWall) return;
+    if (b.worldPos.distanceTo(center) <= radius + b.radius) {
+      damageSpecificBuilding(b, dmg, center, silentBatch, tier);
+    }
+  });
+}
+
+function restoreCityNow() {
+  if (!palace) return;
+  if (palace.restoreFullCity) palace.restoreFullCity();
+  resetTerrainAndTrees();
+  destroyedBuildings = 0;
+  destroyCountEl.textContent = '0';
+  flashScreen('rgba(255, 226, 130, 0.42)', 0.45);
+  showToast('✨ ฟื้นฟูเมือง กำแพง ประตู และป่าไม้ทั้งหมดกลับมาเหมือนเดิมแล้ว!');
+}
+
+function resetTerrainAndTrees() {
+  craters.length = 0;
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i), z = posAttr.getZ(i);
+    posAttr.setY(i, getBaseTerrainHeight(x, z));
+    const inPalace = Math.abs(x) < 55 && z < -10 && z > -116;
+    const distTrail = Math.abs(x - trailCenterX(z));
+    if (inPalace) tmpCol.copy(cPlaza);
+    else if (z > -16 && distTrail < 4.2) tmpCol.copy(cTrail).lerp(cGrass, THREE.MathUtils.smoothstep(distTrail, 1.8, 4.2));
+    else tmpCol.copy(cGrass);
+    colAttr.setXYZ(i, tmpCol.r, tmpCol.g, tmpCol.b);
+  }
+  posAttr.needsUpdate = true;
+  colAttr.needsUpdate = true;
+  terrainGeo.computeVertexNormals();
+
+  destructibleTrees.forEach((t, i) => {
+    t.alive = true;
+    dummyTree.position.set(t.x, t.y - 0.2, t.z);
+    dummyTree.rotation.set(0, t.rot, 0);
+    dummyTree.scale.set(t.s, t.s * 1.05, t.s);
+    dummyTree.updateMatrix();
+    if (instTrunk) instTrunk.setMatrixAt(i, dummyTree.matrix);
+    if (instCanopy1) instCanopy1.setMatrixAt(i, dummyTree.matrix);
+    if (instCanopy2) instCanopy2.setMatrixAt(i, dummyTree.matrix);
+  });
+  if (instTrunk) {
+    instTrunk.instanceMatrix.needsUpdate = true;
+    instCanopy1.instanceMatrix.needsUpdate = true;
+    instCanopy2.instanceMatrix.needsUpdate = true;
+  }
+  destroyedTrees = 0;
+  treeCountEl.textContent = '0';
+}
+
+function attackBow() {
+  if (!entities) return;
+  weaponAnim = 1.0;
+  audio.playArrowWhoosh();
+  const dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  const origin = camera.position.clone().addScaledVector(dir, 0.85);
+  const arrowMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.024, 0.024, 1.45, 6),
+    new THREE.MeshBasicMaterial({ color: weaponInfused ? 0x7df3ff : 0xffdf78 })
+  );
+  arrowMesh.rotation.x = Math.PI / 2;
+  arrowMesh.position.copy(origin);
+  scene.add(arrowMesh);
+  playerArrows.push({
+    mesh: arrowMesh,
+    vel: dir.clone().multiplyScalar(82),
+    infused: weaponInfused,
+    life: 3.5,
+  });
+}
+
+function toggleMountHorse() {
+  if (!royalGearUnlocked || !playerHorse) {
+    showToast('🐎 ยึดบัลลังก์ (กด G) เพื่อปลดล็อกม้าทรงเจ้าหลวง!');
+    return;
+  }
+  if (isSeatedOnThrone) {
+    showToast('กรุณาลุกจากบัลลังก์ (กด G) ก่อนขึ้นม้าทรง');
+    return;
+  }
+  isRidingHorse = !isRidingHorse;
+  if (isRidingHorse) {
+    showToast('🐎 ขึ้นประทับม้าทรงเจ้าหลวงแล้ว! (Shift ควบเร็ว / กด 5 ยิงธนูบนหลังม้า / กด X ลงม้า)');
+  } else {
+    showToast('ลงจากม้าทรงเจ้าหลวง');
+  }
+}
+
+function attackSword() {
+  if (!entities) return;
+  weaponAnim = 1.0;
+  audio.playSwordSwing();
+  const dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  const slashCenter = camera.position.clone().addScaledVector(dir, 2.7);
+  vfx.spawnSlashArc(slashCenter, camera.rotation.y, weaponInfused ? 0xff7722 : 0xffe484);
+  vfx.spawnSparks(slashCenter, 10, 8, weaponInfused ? 0xff6622 : 0xffe484);
+
+  let hitAny = false;
+  entities.enemies.forEach((e) => {
+    if (!e.alive) return;
+    if (e.group.position.distanceTo(slashCenter) < 3.8) {
+      // Infused Sword: leaves diagonal burning fire-slash wound on the exact hit spot!
+      entities.damageEnemy(e, weaponInfused ? 135 : 95, weaponInfused, weaponInfused ? 'magic' : 'normal');
+      hitAny = true;
+    }
+  });
+  if (hitAny) audio.playSwordClash();
+  if (entities.villagers) {
+    entities.villagers.forEach((v) => {
+      if (v.alive && v.group.position.distanceTo(slashCenter) < 3.8) {
+        entities.damageVillager(v, weaponInfused ? 135 : 95);
+      }
+    });
+  }
+  if (wildlife) wildlife.damageInRadius(slashCenter, 3.8, weaponInfused ? 135 : 95);
+  damageBuildingsInRadius(slashCenter, 2.8, weaponInfused ? 55 : 32, false, false, weaponInfused ? 'magic' : 'normal');
+  destroyTreesInRadius(slashCenter, 3.0);
+}
+
+function attackGun() {
+  if (!entities) return;
+  weaponAnim = 1.0;
+  muzzleFlash.material.opacity = 1.0;
+  const muzzleWorld = new THREE.Vector3();
+  muzzleFlash.getWorldPosition(muzzleWorld);
+  const target = getAimTargetPoint(150);
+
+  if (weaponInfused) {
+    // Lightning-Infused Gun: Fires Expanding Forked Lightning Fan across target!
+    audio.playLightning();
+    flashScreen('rgba(110, 235, 255, 0.35)', 0.35);
+    shakeIntensity = Math.max(shakeIntensity, 0.38);
+    vfx.spawnExpandingLightningShot(muzzleWorld, target);
+    entities.damageEnemiesInRadius(target, 7.5, 165, 'magic');
+    if (wildlife) wildlife.damageInRadius(target, 7.5, 165);
+    damageBuildingsInRadius(target, 5.5, 70, false, false, 'magic');
+    destroyTreesInRadius(target, 5.5);
+  } else {
+    audio.playGunshot(true);
+    shakeIntensity = Math.max(shakeIntensity, 0.22);
+    vfx.spawnTracer(muzzleWorld, target, 0xffe484, 0.14);
+    vfx.spawnSmokePlume(muzzleWorld, 4, 0.9, 2.2, 0xdedbd5);
+    vfx.spawnSparks(target, 12, 12, 0xffcc55);
+    entities.damageEnemiesInRadius(target, 2.4, 130, 'normal');
+    if (wildlife) wildlife.damageInRadius(target, 2.6, 130);
+    damageBuildingsInRadius(target, 2.4, 38, false, false, 'normal');
+    destroyTreesInRadius(target, 2.0);
+  }
+}
+
+function fireMegaLightningBeamNow() {
+  const beamOrigin = camera.position.clone().add(new THREE.Vector3(0, -0.25, 0));
+  const beamDir = new THREE.Vector3();
+  camera.getWorldDirection(beamDir);
+
+  audio.playMegaBeamRoar(1.6);
+  flashScreen('rgba(160, 248, 255, 0.85)', 0.85);
+  shakeIntensity = 2.0;
+
+  vfx.spawnMegaBeamVFX(beamOrigin, beamDir, 220, 1.5);
+
+  const craterSpecs = [];
+  for (let dist = 6; dist <= 218; dist += 7) {
+    const pt = beamOrigin.clone().addScaledVector(beamDir, dist);
+    const groundY = getTerrainHeight(pt.x, pt.z);
+    if (pt.y <= groundY + 26) {
+      const groundPt = new THREE.Vector3(pt.x, groundY, pt.z);
+      damageBuildingsInRadius(groundPt, 16, 99999, false, true, 'divine');
+      entities.damageEnemiesInRadius(groundPt, 16, 99999, 'divine');
+      if (wildlife) wildlife.damageInRadius(groundPt, 16, 99999);
+      destroyTreesInRadius(groundPt, 16);
+      craterSpecs.push({ center: groundPt, radius: 11.5, depth: 3.2 });
+      if (dist % 21 === 6) {
+        vfx.spawnPersistentFirePatch(groundPt, 2.2, 7.0);
+        vfx.spawnExplosion(groundPt, 10, false);
+      }
+    }
+  }
+  createTerrainCratersBatch(craterSpecs);
+  showToast('⚡⚡ มหาบีมสายฟ้ากวาดล้างทุกสิ่งเป็นทางยาวพินาศสิ้น!');
+}
+
+function castMegaLightningBeam() {
+  if (!entities || beamChargeState) return;
+  beamChargeState = { timer: 1.15 };
+  audio.playBeamCharge(1.15);
+  showToast('⚡ กำลังชาร์จมหาบีมสายฟ้าล้างเมือง...');
+}
+
+function castLightning() {
+  if (!entities) return;
+  if (weaponInfused) {
+    castMegaLightningBeam();
+    return;
+  }
+  weaponAnim = 0.8;
+  const target = getAimTargetPoint(135);
+  audio.playLightning();
+  flashScreen('rgba(140, 235, 255, 0.45)', 0.42);
+  shakeIntensity = Math.max(shakeIntensity, 0.6);
+
+  vfx.spawnBranchingLightning(target);
+  entities.damageEnemiesInRadius(target, 12, 180, 'magic');
+  if (wildlife) wildlife.damageInRadius(target, 12, 180);
+  damageBuildingsInRadius(target, 10, 95, false, false, 'magic');
+  destroyTreesInRadius(target, 9);
+  createTerrainCrater(target, 4.2, 1.0);
+}
+
+function castApocalypseMeteorStorm() {
+  if (!entities) return;
+  const epicenter = getAimTargetPoint(160);
+  if (epicenter.z < 0) {
+    epicenter.x = THREE.MathUtils.lerp(epicenter.x, 0, 0.45);
+    epicenter.z = THREE.MathUtils.lerp(epicenter.z, -62, 0.45);
+  }
+  epicenter.y = getTerrainHeight(epicenter.x, epicenter.z);
+
+  flashScreen('rgba(255, 80, 10, 0.65)', 0.7);
+  audio.playExplosion(true);
+  showToast('☄️🔥 มหาเวทย์ฝนเพลิงและอุกาบาตยักษ์ถล่มเมือง!!');
+
+  // 18 secondary fire-rain meteors over 2.6 seconds
+  for (let i = 0; i < 18; i++) {
+    const delayMs = i * (2600 / 18) + Math.random() * 140;
+    setTimeout(() => {
+      if (!entities) return;
+      const hitPt = new THREE.Vector3(
+        epicenter.x + (Math.random() - 0.5) * 96,
+        0,
+        epicenter.z + (Math.random() - 0.5) * 96
+      );
+      hitPt.y = getTerrainHeight(hitPt.x, hitPt.z);
+      const startPos = new THREE.Vector3(hitPt.x - 28, hitPt.y + 95, hitPt.z + 25);
+      const r = 1.6 + Math.random() * 1.0;
+      vfx.spawnMeteor(startPos, hitPt, r, 68, (pt) => {
+        audio.playExplosion(false);
+        vfx.spawnExplosion(pt, 10, false);
+        vfx.spawnPersistentFirePatch(pt, 2.0, 8.0);
+        damageBuildingsInRadius(pt, 14, 400, false, false, 'divine');
+        entities.damageEnemiesInRadius(pt, 14, 500, 'divine');
+        if (wildlife) wildlife.damageInRadius(pt, 14, 500);
+        destroyTreesInRadius(pt, 14);
+        createTerrainCrater(pt, 7.5, 2.2);
+        shakeIntensity = Math.max(shakeIntensity, 0.8);
+      });
+    }, delayMs);
+  }
+
+  // 1 colossal 16m-radius molten city-sinking asteroid!
+  const giantStart = new THREE.Vector3(epicenter.x - 35, epicenter.y + 155, epicenter.z + 35);
+  vfx.spawnMeteor(giantStart, epicenter, 16, 76, (pt) => {
+    audio.playExplosion(true);
+    audio.playMegaBeamRoar(1.4);
+    flashScreen('rgba(255, 220, 160, 0.95)', 0.95);
+    shakeIntensity = 2.8;
+    vfx.spawnExplosion(pt, 42, true);
+    for (let f = 0; f < 8; f++) {
+      const a = (f / 8) * Math.PI * 2;
+      const fp = new THREE.Vector3(pt.x + Math.cos(a) * 26, getTerrainHeight(pt.x + Math.cos(a) * 26, pt.z + Math.sin(a) * 26), pt.z + Math.sin(a) * 26);
+      vfx.spawnPersistentFirePatch(fp, 3.0, 10.0);
+    }
+    damageBuildingsInRadius(pt, 98, 999999, false, true, 'divine');
+    entities.damageEnemiesInRadius(pt, 98, 999999, 'divine');
+    if (wildlife) wildlife.damageInRadius(pt, 98, 999999);
+    destroyTreesInRadius(pt, 98);
+    createTerrainCratersBatch([{ center: pt, radius: 64, depth: 12.0 }]);
+    showToast('☄️💥 อุกาบาตยักษ์ถล่ม! เมืองทั้งเมืองยุบหายกลายเป็นหลุมเพลิงยักษ์!');
+  });
+}
+
+function castDestructionBlast() {
+  if (!entities) return;
+  if (weaponInfused) {
+    castApocalypseMeteorStorm();
+    return;
+  }
+  weaponAnim = 1.0;
+  const target = getAimTargetPoint(145);
+  audio.playExplosion(true);
+  flashScreen('rgba(255, 115, 35, 0.55)', 0.52);
+  shakeIntensity = Math.max(shakeIntensity, 1.25);
+
+  vfx.spawnExplosion(target, 14, true);
+  entities.damageEnemiesInRadius(target, 20, 400, 'magic');
+  if (wildlife) wildlife.damageInRadius(target, 20, 400);
+  damageBuildingsInRadius(target, 15, 260, false, false, 'magic');
+  destroyTreesInRadius(target, 16);
+  createTerrainCrater(target, 9.5, 2.6);
+}
+
+// Weapon 6 / Key V: พรของสุริยเทพ — สุริยจักร (Surya Chakra Ultimate!)
+function castSuryaChakra() {
+  if (!entities || suryaChargeState) return;
+  selectWeapon(6);
+  savedPresetBeforeSurya = presetKeys[presetIdx] || 'golden';
+  suryaChargeState = { timer: 2.4, duration: 2.4 };
+  cosmicSkyFade = 0;
+  cosmicSkyDome.visible = true;
+  audio.playSuryaCharge(2.4);
+  showToast('☀️ จักรวาลหมุนบนฟ้า! กำลังชาร์จสุริยจักร พรแห่งสุริยเทพ...');
+}
+
+function launchSuryaChakraNow() {
+  const dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  const origin = camera.position.clone().addScaledVector(dir, 2.8);
+  audio.playMegaBeamRoar(1.2);
+  flashScreen('rgba(255, 210, 95, 0.65)', 0.6);
+  shakeIntensity = Math.max(shakeIntensity, 1.8);
+  showToast('☀️🔥 ขว้างสุริยจักรแล้ว!');
+
+  vfx.spawnFlyingSuryaChakra(
+    origin,
+    dir,
+    48,
+    115,
+    getWalkableGroundY,
+    (pt) => {
+      audio.playExplosion(false);
+      vfx.spawnExplosion(pt, 16, true);
+      damageBuildingsInRadius(pt, 18, 99999, false, true, 'divine');
+      entities.damageEnemiesInRadius(pt, 18, 99999, 'divine');
+      if (wildlife) wildlife.damageInRadius(pt, 18, 99999);
+      destroyTreesInRadius(pt, 18);
+      createTerrainCrater(pt, 9.0, 2.5);
+      shakeIntensity = Math.max(shakeIntensity, 1.4);
+    },
+    (pt) => {
+      audio.playNuclearBoom();
+      flashScreen('rgba(255, 245, 200, 0.98)', 1.0);
+      shakeIntensity = 3.5;
+      damageBuildingsInRadius(pt, 85, 999999, false, true, 'divine');
+      entities.damageEnemiesInRadius(pt, 85, 999999, 'divine');
+      if (wildlife) wildlife.damageInRadius(pt, 85, 999999);
+      destroyTreesInRadius(pt, 85);
+      createTerrainCratersBatch([{ center: pt, radius: 56, depth: 13.0 }]);
+      showToast('☀️💥 สุริยจักรระเบิดนิวเคลียร์! ทุกสรรพสิ่งมลายหายเป็นจุณ!');
+      cosmicSkyFade = 4.5;
+    }
+  );
+}
+
+// ============================================================================
+// 6. TIME OF DAY PRESETS
+// ============================================================================
+const presetKeys = ['golden', 'morning', 'noon', 'night'];
+let presetIdx = 0;
+const presets = {
+  golden: { name: 'แสงเย็นสีทอง', elevation: 10, azimuth: 205, turbidity: 8.5, rayleigh: 2.8, mie: 0.006, sunColor: 0xffb866, sunInt: 3.2, hemiSky: 0xffd29d, hemiGround: 0x2a3520, hemiInt: 0.9, fogColor: 0xd9a878, fogDensity: 0.0046, exposure: 1.05, lampInt: 14 },
+  morning: { name: 'หมอกยามเช้า', elevation: 16, azimuth: 110, turbidity: 5.5, rayleigh: 1.9, mie: 0.008, sunColor: 0xfff0d4, sunInt: 2.4, hemiSky: 0xcbe3ff, hemiGround: 0x354730, hemiInt: 1.05, fogColor: 0xc8d8df, fogDensity: 0.0075, exposure: 1.0, lampInt: 4 },
+  noon: { name: 'กลางวันแจ่มใส', elevation: 58, azimuth: 165, turbidity: 3.0, rayleigh: 1.2, mie: 0.003, sunColor: 0xffffff, sunInt: 3.4, hemiSky: 0x99ccff, hemiGround: 0x3a4d2c, hemiInt: 1.1, fogColor: 0xbdd5e8, fogDensity: 0.0028, exposure: 0.95, lampInt: 0 },
+  night: { name: 'กลางคืนประดับไฟ', elevation: -4, azimuth: 210, turbidity: 10, rayleigh: 0.6, mie: 0.005, sunColor: 0x6c88c4, sunInt: 0.4, hemiSky: 0x1e2c4a, hemiGround: 0x0d120c, hemiInt: 0.48, fogColor: 0x0c1322, fogDensity: 0.0068, exposure: 0.92, lampInt: 44 },
+};
+const timeLabel = document.getElementById('time-label');
+function applyPreset(key) {
+  const p = presets[key];
+  if (!p) return;
+  presetIdx = presetKeys.indexOf(key);
+  const u = sky.material.uniforms;
+  u['turbidity'].value = p.turbidity; u['rayleigh'].value = p.rayleigh; u['mieCoefficient'].value = p.mie; u['mieDirectionalG'].value = 0.82;
+  const sunVec = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - p.elevation), THREE.MathUtils.degToRad(p.azimuth));
+  u['sunPosition'].value.copy(sunVec);
+  sunLight.position.copy(sunVec).multiplyScalar(140); sunLight.color.setHex(p.sunColor); sunLight.intensity = p.sunInt;
+  hemiLight.color.setHex(p.hemiSky); hemiLight.groundColor.setHex(p.hemiGround); hemiLight.intensity = p.hemiInt;
+  fog.color.setHex(p.fogColor); fog.density = p.fogDensity; renderer.toneMappingExposure = p.exposure;
+  if (palace) {
+    palace.palaceLights.forEach((pl) => { pl.light.intensity = pl.alwaysOn ? Math.max(20, p.lampInt) : p.lampInt; });
+  }
+  timeLabel.textContent = p.name;
+  document.querySelectorAll('.time-btn').forEach((b) => b.classList.toggle('active', b.dataset.preset === key));
+}
+applyPreset('golden');
+
+// ============================================================================
+// 7. INPUT, CONTROLS & MAIN LOOP
+// ============================================================================
+const controls = new PointerLockControls(camera, document.body);
+camera.position.set(0, getWalkableGroundY(0, 44) + 1.85, 44);
+camera.lookAt(0, 14, -80);
+
+const overlay = document.getElementById('overlay');
+const hud = document.getElementById('hud');
+const crosshair = document.getElementById('crosshair');
+const compassDir = document.getElementById('compass-dir');
+const locationLabel = document.getElementById('location-label');
+const fpsLabel = document.getElementById('fps-label');
+
+let hudHidden = false, flashlightOn = false, isSeatedOnThrone = false;
+let throneZoomDist = 0;
+const keys = {};
+
+// Mobile Touch Controls (COD Mobile / Roblox style)
+const isTouchDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+let mobileMode = isTouchDevice;
+let mobilePlayActive = false;
+const mobileControlsEl = document.getElementById('mobile-controls');
+const btnMobileToggle = document.getElementById('btn-mobile-toggle');
+let mobileMoveF = 0, mobileMoveR = 0, mobileSprint = false;
+let mobileYaw = 0, mobilePitch = 0;
+const isPlaying = () => controls.isLocked || mobilePlayActive;
+
+function updateMobileToggleLabel() {
+  if (btnMobileToggle) {
+    btnMobileToggle.textContent = mobileMode ? '📱 โหมดมือถือ: เปิดอยู่' : '📱 โหมดมือถือ (Touch)';
+  }
+}
+updateMobileToggleLabel();
+
+function performPrimaryAttack() {
+  if (activeWeapon === 1) attackSword();
+  else if (activeWeapon === 2) attackGun();
+  else if (activeWeapon === 3) castLightning();
+  else if (activeWeapon === 4) castDestructionBlast();
+  else if (activeWeapon === 5) attackBow();
+  else if (activeWeapon === 6) castSuryaChakra();
+}
+
+function enterMenu() {
+  mobilePlayActive = false;
+  if (controls.isLocked) controls.unlock();
+  overlay.classList.remove('hidden');
+  hud.classList.add('hidden');
+  crosshair.classList.add('hidden');
+  if (mobileControlsEl) mobileControlsEl.classList.add('hidden');
+}
+
+function toggleThroneMode() {
+  if (!entities) return;
+  isSeatedOnThrone = !isSeatedOnThrone;
+  entities.setThroneMode(isSeatedOnThrone);
+  weaponHolder.visible = !isSeatedOnThrone;
+  const throneFloorY = getWalkableGroundY(0, -86.5);
+  if (isSeatedOnThrone) {
+    throneZoomDist = 0;
+    if (playerAvatar) {
+      playerAvatar.position.set(0, throneFloorY + 0.82, -86.75);
+      playerAvatar.visible = false;
+    }
+    camera.position.set(0, throneFloorY + 2.8, -86.4);
+    camera.lookAt(0, throneFloorY + 1.4, -78.5);
+    showToast('👑 ประทับพระราชบัลลังก์! ทหารส่วนใหญ่แปรพักตร์ ลากเจ้าหลวงประหาร แล้วออกกวาดล้างฝ่ายจงรักภักดีและฝ่ายในทั้งหมด');
+  } else {
+    throneZoomDist = 0;
+    if (playerAvatar) playerAvatar.visible = false;
+    camera.position.set(0, getWalkableGroundY(0, -82) + 1.85, -82);
+    showToast('ลุกออกจากพระราชบัลลังก์');
+  }
+}
+
+window.addEventListener('wheel', (e) => {
+  if (!isSeatedOnThrone || !isPlaying()) return;
+  const throneFloorY = getWalkableGroundY(0, -86.5);
+  const prevZoom = throneZoomDist;
+  throneZoomDist = THREE.MathUtils.clamp(throneZoomDist + e.deltaY * 0.008, 0, 12);
+  if (prevZoom < 0.6 && throneZoomDist >= 0.6) {
+    camera.position.set(2.4, throneFloorY + 3.1, -82.0);
+    camera.lookAt(0, throneFloorY + 2.0, -86.75);
+  } else if (throneZoomDist < 0.6) {
+    throneZoomDist = 0;
+    if (playerAvatar) playerAvatar.visible = false;
+    camera.position.set(0, throneFloorY + 2.8, -86.4);
+    camera.lookAt(0, throneFloorY + 1.4, -78.5);
+  }
+}, { passive: true });
+
+btnStart.addEventListener('click', () => {
+  audio.init();
+  if (mobileMode) {
+    mobilePlayActive = true;
+    camera.rotation.order = 'YXZ';
+    mobileYaw = camera.rotation.y;
+    mobilePitch = camera.rotation.x;
+    overlay.classList.add('hidden');
+    if (!hudHidden) { hud.classList.remove('hidden'); songBar.classList.remove('hidden'); }
+    crosshair.classList.remove('hidden');
+    if (mobileControlsEl) mobileControlsEl.classList.remove('hidden');
+  } else {
+    controls.lock();
+  }
+});
+document.getElementById('btn-restore-city')?.addEventListener('click', () => restoreCityNow());
+document.getElementById('btn-restart-game')?.addEventListener('click', () => window.location.reload());
+document.getElementById('hud-btn-restore')?.addEventListener('click', (e) => { e.stopPropagation(); restoreCityNow(); });
+document.getElementById('hud-btn-restart')?.addEventListener('click', (e) => { e.stopPropagation(); window.location.reload(); });
+document.getElementById('hud-btn-menu')?.addEventListener('click', (e) => { e.stopPropagation(); enterMenu(); });
+btnMobileToggle?.addEventListener('click', () => {
+  mobileMode = !mobileMode;
+  updateMobileToggleLabel();
+  showToast(mobileMode ? '📱 เปิดโหมดทัชสกรีนมือถือแล้ว! กดเข้าสู่สมรภูมิเพื่อเริ่มเล่น' : '🖥️ เปลี่ยนกลับเป็นโหมดเมาส์/คีย์บอร์ด');
+});
+[1, 2, 3, 4, 5, 6].forEach((n) => {
+  document.getElementById(`slot-${n}`)?.addEventListener('click', (e) => { e.stopPropagation(); selectWeapon(n); });
+});
+
+// Wire Left Virtual Joystick (multi-touch by identifier)
+{
+  const joyZone = document.getElementById('joy-zone');
+  const joyKnob = document.getElementById('joy-knob');
+  let joyTouchId = null;
+  let joyCenterX = 0, joyCenterY = 0;
+  const maxR = 42;
+  if (joyZone && joyKnob) {
+    joyZone.addEventListener('touchstart', (e) => {
+      if (joyTouchId !== null) return;
+      const t = e.changedTouches[0];
+      joyTouchId = t.identifier;
+      const rect = joyZone.getBoundingClientRect();
+      joyCenterX = rect.left + rect.width / 2;
+      joyCenterY = rect.top + rect.height / 2;
+      e.preventDefault();
+    }, { passive: false });
+    joyZone.addEventListener('touchmove', (e) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier !== joyTouchId) continue;
+        let dx = t.clientX - joyCenterX;
+        let dy = t.clientY - joyCenterY;
+        const d = Math.hypot(dx, dy);
+        if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+        joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+        mobileMoveR = dx / maxR;
+        mobileMoveF = -dy / maxR;
+        mobileSprint = d / maxR > 0.85;
+        e.preventDefault();
+      }
+    }, { passive: false });
+    const resetJoy = (e) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === joyTouchId) {
+          joyTouchId = null;
+          joyKnob.style.transform = 'translate(0px, 0px)';
+          mobileMoveF = 0; mobileMoveR = 0; mobileSprint = false;
+        }
+      }
+    };
+    joyZone.addEventListener('touchend', resetJoy);
+    joyZone.addEventListener('touchcancel', resetJoy);
+  }
+}
+
+// Wire Right Touch-Look Drag Pad (COD Mobile / Roblox camera look)
+{
+  const lookPad = document.getElementById('look-pad');
+  let lookTouchId = null, lastX = 0, lastY = 0;
+  if (lookPad) {
+    lookPad.addEventListener('touchstart', (e) => {
+      if (lookTouchId !== null) return;
+      const t = e.changedTouches[0];
+      lookTouchId = t.identifier;
+      lastX = t.clientX; lastY = t.clientY;
+      e.preventDefault();
+    }, { passive: false });
+    lookPad.addEventListener('touchmove', (e) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier !== lookTouchId) continue;
+        const dx = t.clientX - lastX;
+        const dy = t.clientY - lastY;
+        lastX = t.clientX; lastY = t.clientY;
+        camera.rotation.order = 'YXZ';
+        mobileYaw -= dx * 0.0055;
+        mobilePitch = THREE.MathUtils.clamp(mobilePitch - dy * 0.005, -1.35, 1.35);
+        camera.rotation.y = mobileYaw;
+        camera.rotation.x = mobilePitch;
+        e.preventDefault();
+      }
+    }, { passive: false });
+    const resetLook = (e) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === lookTouchId) lookTouchId = null;
+      }
+    };
+    lookPad.addEventListener('touchend', resetLook);
+    lookPad.addEventListener('touchcancel', resetLook);
+  }
+}
+
+// Wire Mobile Action Buttons
+const bindMobileBtn = (id, fn) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); audio.init(); fn(); }, { passive: false });
+  el.addEventListener('click', (e) => { e.stopPropagation(); audio.init(); fn(); });
+};
+bindMobileBtn('m-fire', () => performPrimaryAttack());
+bindMobileBtn('m-jump', () => { if (isGrounded) { velocityY = isRidingHorse ? 9.2 : 7.8; isGrounded = false; } });
+bindMobileBtn('m-infuse', () => toggleWeaponInfusion());
+bindMobileBtn('m-blast', () => castDestructionBlast());
+bindMobileBtn('m-surya', () => castSuryaChakra());
+bindMobileBtn('m-throne', () => toggleThroneMode());
+bindMobileBtn('m-horse', () => toggleMountHorse());
+
+document.getElementById('btn-fullscreen').addEventListener('click', () => {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+  else document.exitFullscreen?.();
+});
+document.querySelectorAll('.time-btn').forEach((b) => b.addEventListener('click', () => applyPreset(b.dataset.preset)));
+
+controls.addEventListener('lock', () => {
+  overlay.classList.add('hidden');
+  if (!hudHidden) { hud.classList.remove('hidden'); songBar.classList.remove('hidden'); }
+  crosshair.classList.remove('hidden');
+});
+controls.addEventListener('unlock', () => {
+  if (!mobilePlayActive) {
+    overlay.classList.remove('hidden'); hud.classList.add('hidden'); crosshair.classList.add('hidden');
+  }
+});
+
+window.addEventListener('contextmenu', (e) => e.preventDefault());
+window.addEventListener('mousedown', (e) => {
+  if (!controls.isLocked) return;
+  if (e.button === 0) {
+    performPrimaryAttack();
+  } else if (e.button === 2) {
+    castDestructionBlast();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  keys[e.code] = true;
+  if (e.code === 'Digit1') selectWeapon(1);
+  if (e.code === 'Digit2') selectWeapon(2);
+  if (e.code === 'Digit3') selectWeapon(3);
+  if (e.code === 'Digit4') selectWeapon(4);
+  if (e.code === 'Digit5') selectWeapon(5);
+  if (e.code === 'Digit6') selectWeapon(6);
+  if (e.code === 'KeyP' && isPlaying()) restoreCityNow();
+  if (e.code === 'KeyV' && isPlaying()) castSuryaChakra();
+  if (e.code === 'KeyX' && isPlaying()) toggleMountHorse();
+  if (e.code === 'KeyQ' && isPlaying()) castLightning();
+  if (e.code === 'KeyE' && isPlaying()) castDestructionBlast();
+  if (e.code === 'KeyR' && isPlaying()) toggleWeaponInfusion();
+  if (e.code === 'KeyG' && isPlaying()) toggleThroneMode();
+  if (e.code === 'KeyT') applyPreset(presetKeys[(presetIdx + 1) % presetKeys.length]);
+  if (e.code === 'KeyF') { flashlightOn = !flashlightOn; flashlight.intensity = flashlightOn ? 34 : 0; }
+  if (e.code === 'KeyM') { audio.setMuted(!audio.muted); showToast(audio.muted ? '🔇 ปิดเสียง' : '🔊 เปิดเสียงเพลงไทยและสงคราม'); }
+  if (e.code === 'KeyU' && isPlaying()) { hudHidden = !hudHidden; hud.classList.toggle('hidden', hudHidden); crosshair.classList.toggle('hidden', hudHidden); }
+  if (e.code === 'KeyH') { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.(); else document.exitFullscreen?.(); }
+});
+document.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+function hitsWall(x, z, playerY = 1.8) {
+  if (!palace) return false;
+  // Walk freely along top of battlement walls after climbing stairs!
+  if (playerY >= 0.8 + (palace.wallH || 6.2) - 0.6) return false;
+  const r = 0.6;
+  for (let i = 0; i < palace.colliders.length; i++) {
+    const c = palace.colliders[i];
+    if (x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ) return true;
+  }
+  return false;
+}
+
+const clock = new THREE.Clock();
+const forwardVec = new THREE.Vector3(), rightVec = new THREE.Vector3(), moveVec = new THREE.Vector3();
+let velocityY = 0, isGrounded = true, bobTimer = 0, lastStep = 0, frames = 0, fpsTimer = 0, landingDip = 0, horseWalkPhase = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  frames++; fpsTimer += dt;
+  if (fpsTimer >= 0.5) { fpsLabel.textContent = `${Math.round(frames / fpsTimer)} FPS`; frames = 0; fpsTimer = 0; }
+
+  if (weaponAnim > 0) weaponAnim = Math.max(0, weaponAnim - dt * 5.2);
+  if (muzzleFlash) muzzleFlash.material.opacity = Math.max(0, muzzleFlash.material.opacity - dt * 14);
+  if (beamChargeState) {
+    beamChargeState.timer -= dt;
+    orbVM.visible = true;
+    orbVM.material.color.setHex(0xc8fbff);
+    orbVM.scale.setScalar(1.8 + Math.sin(clock.elapsedTime * 38) * 0.5);
+    shakeIntensity = Math.max(shakeIntensity, 0.25);
+    if (beamChargeState.timer <= 0) {
+      beamChargeState = null;
+      orbVM.visible = activeWeapon === 3 || activeWeapon === 4;
+      fireMegaLightningBeamNow();
+    }
+  } else if (activeWeapon === 1) {
+    swordVM.rotation.x = -0.35 - Math.sin(weaponAnim * Math.PI) * 1.45;
+    swordVM.rotation.z = 0.18 + Math.sin(weaponAnim * Math.PI) * 0.95;
+  } else if (activeWeapon === 2) {
+    gunVM.position.z = -0.58 + weaponAnim * 0.14;
+    gunVM.rotation.x = weaponAnim * 0.22;
+  } else if (activeWeapon === 5) {
+    bowVM.position.z = -0.58 + weaponAnim * 0.1;
+    bowVM.rotation.x = -weaponAnim * 0.18;
+  } else if (activeWeapon === 6) {
+    suryaChakraVM.update(dt, suryaChargeState ? 30 : 12);
+    const s = suryaChargeState ? (1.0 + (1 - suryaChargeState.timer / suryaChargeState.duration) * 1.45) : 1.0;
+    suryaChakraVM.group.scale.setScalar(s);
+  } else {
+    orbVM.scale.setScalar(1 + Math.sin(clock.elapsedTime * 8) * 0.12 + weaponAnim * 0.45);
+  }
+
+  // Surya Chakra charge-up: earthquake shake + darkening sky into rotating cosmic dome!
+  if (suryaChargeState) {
+    suryaChargeState.timer -= dt;
+    const progress = 1 - Math.max(0, suryaChargeState.timer) / suryaChargeState.duration;
+    cosmicSkyDome.visible = true;
+    cosmicSkyDome.material.opacity = THREE.MathUtils.lerp(cosmicSkyDome.material.opacity, 0.96, dt * 3.0);
+    cosmicSkyDome.rotation.y += dt * 0.35;
+    cosmicSkyDome.rotation.z += dt * 0.12;
+    sunLight.intensity = THREE.MathUtils.lerp(sunLight.intensity, 0.28, dt * 2.5);
+    hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, 0.22, dt * 2.5);
+    fog.color.lerp(new THREE.Color(0x050614), dt * 2.5);
+    shakeIntensity = Math.max(shakeIntensity, 0.35 + progress * 0.95);
+    if (suryaChargeState.timer <= 0) {
+      suryaChargeState = null;
+      suryaChakraVM.group.scale.setScalar(1.0);
+      launchSuryaChakraNow();
+    }
+  } else if (cosmicSkyFade > 0) {
+    cosmicSkyFade -= dt;
+    cosmicSkyDome.rotation.y += dt * 0.25;
+    cosmicSkyDome.material.opacity = Math.max(0, (cosmicSkyFade / 4.5) * 0.96);
+    if (cosmicSkyFade <= 0) {
+      cosmicSkyDome.visible = false;
+      cosmicSkyDome.material.opacity = 0;
+      applyPreset(savedPresetBeforeSurya);
+    }
+  } else if (cosmicSkyDome.visible) {
+    cosmicSkyDome.rotation.y += dt * 0.25;
+  }
+
+  // Update flying player golden arrows (Royal Bow!)
+  for (let i = playerArrows.length - 1; i >= 0; i--) {
+    const pa = playerArrows[i];
+    pa.life -= dt;
+    pa.vel.y -= 11.5 * dt;
+    pa.mesh.position.addScaledVector(pa.vel, dt);
+    pa.mesh.lookAt(pa.mesh.position.clone().add(pa.vel));
+    if (pa.infused && Math.random() < 0.45) {
+      vfx.spawnSparks(pa.mesh.position, 2, 4, Math.random() < 0.5 ? 0x7df3ff : 0xffe066);
+    }
+
+    let hit = false;
+    if (entities) {
+      for (let j = 0; j < entities.enemies.length; j++) {
+        const e = entities.enemies[j];
+        if (!e.alive) continue;
+        if (pa.mesh.position.distanceTo(e.group.position.clone().add(new THREE.Vector3(0, 1.3, 0))) < 1.8) {
+          entities.damageEnemy(e, pa.infused ? 520 : 125, pa.infused, pa.infused ? 'divine' : 'normal');
+          hit = true;
+          break;
+        }
+      }
+      if (!hit && entities.villagers) {
+        entities.villagers.forEach((v) => {
+          if (!hit && v.alive && pa.mesh.position.distanceTo(v.group.position.clone().add(new THREE.Vector3(0, 1.2, 0))) < 1.5) {
+            entities.damageVillager(v, pa.infused ? 520 : 125);
+            hit = true;
+          }
+        });
+      }
+    }
+    if (!hit && wildlife) {
+      const before = wildlife.animals.filter((a) => a.alive).length;
+      wildlife.damageInRadius(pa.mesh.position, 1.6, pa.infused ? 520 : 125);
+      if (wildlife.animals.filter((a) => a.alive).length < before) hit = true;
+    }
+    if (pa.mesh.position.y <= getWalkableGroundY(pa.mesh.position.x, pa.mesh.position.z) + 0.1 || pa.life <= 0) {
+      hit = true;
+    }
+    if (hit) {
+      if (pa.infused && entities) {
+        const hitPos = pa.mesh.position.clone();
+        vfx.spawnIndraLightningSpread(hitPos);
+        audio.playLightning(0.9);
+        flashScreen('rgba(130, 240, 255, 0.35)', 0.28);
+        shakeIntensity = Math.max(shakeIntensity, 0.7);
+        entities.damageEnemiesInRadius(hitPos, 16, 340, 'divine');
+        entities.applyShockBurnInRadius(hitPos, 16, 4.8);
+        if (wildlife) wildlife.damageInRadius(hitPos, 16, 340);
+        damageBuildingsInRadius(hitPos, 12, 160, false, false, 'magic');
+        destroyTreesInRadius(hitPos, 12);
+      }
+      scene.remove(pa.mesh);
+      playerArrows.splice(i, 1);
+    }
+  }
+
+  if (weaponInfused) {
+    const basePos = activeWeapon === 1 ? swordVM.position : activeWeapon === 2 ? gunVM.position : orbVM.position;
+    infuseSparks.position.copy(basePos);
+    infuseSparks.children.forEach((sp, idx) => {
+      const a = clock.elapsedTime * 12 + idx * 1.1;
+      sp.position.set(Math.cos(a) * 0.16, Math.sin(a * 1.4) * 0.28 + 0.18, Math.sin(a) * 0.16);
+      sp.visible = Math.random() > 0.25;
+    });
+  }
+
+  if (isPlaying() && isSeatedOnThrone) {
+    const throneFloorY = getWalkableGroundY(0, -86.5);
+    const pivot = new THREE.Vector3(0, throneFloorY + 2.05, -86.75);
+    if (playerAvatar) playerAvatar.position.set(0, throneFloorY + 0.82, -86.75);
+
+    if (throneZoomDist >= 0.6) {
+      if (playerAvatar) playerAvatar.visible = true;
+      const lookDir = new THREE.Vector3();
+      camera.getWorldDirection(lookDir);
+      camera.position.copy(pivot).addScaledVector(lookDir, -throneZoomDist);
+      camera.position.y = Math.max(throneFloorY + 0.65, camera.position.y);
+      if (!palace?.hkRec?.destroyed) {
+        camera.position.x = THREE.MathUtils.clamp(camera.position.x, -10.0, 10.0);
+        camera.position.z = THREE.MathUtils.clamp(camera.position.z, -87.5, -69.5);
+        camera.position.y = THREE.MathUtils.clamp(camera.position.y, throneFloorY + 0.65, throneFloorY + 8.8);
+      }
+    } else {
+      if (playerAvatar) playerAvatar.visible = false;
+      camera.position.set(0, throneFloorY + 2.8, -86.4);
+    }
+  } else if (isPlaying() && !isSeatedOnThrone) {
+    const moveF = ((keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0)) + mobileMoveF;
+    const moveR = ((keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0)) + mobileMoveR;
+    const isMoving = Math.abs(moveF) > 0.08 || Math.abs(moveR) > 0.08;
+    const inWater = !!(ayutthaya?.isInRiver && ayutthaya.isInRiver(camera.position.x, camera.position.z));
+    if (inWater && isRidingHorse) {
+      isRidingHorse = false;
+      showToast('🌊 ลงจากม้าเพื่อว่ายน้ำข้ามแม่น้ำคูเมือง!');
+    }
+    const isSprinting = ((keys['ShiftLeft'] || keys['ShiftRight']) || mobileSprint) && isMoving && !inWater;
+    const speed = inWater ? 3.2 : (isRidingHorse ? (isSprinting ? 24.0 : 15.0) : (isSprinting ? 16.5 : 8.5));
+    const eyeHeight = isRidingHorse ? 2.95 : 1.82;
+
+    // Realistic dynamic FOV kick when sprinting or galloping!
+    const targetFov = isSprinting ? 76 : (isRidingHorse && isMoving ? 72 : 68);
+    if (Math.abs(camera.fov - targetFov) > 0.1) {
+      camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, dt * 7);
+      camera.updateProjectionMatrix();
+    }
+
+    camera.getWorldDirection(forwardVec); forwardVec.y = 0; forwardVec.normalize();
+    rightVec.crossVectors(forwardVec, camera.up).normalize();
+    moveVec.set(0, 0, 0).addScaledVector(forwardVec, moveF).addScaledVector(rightVec, moveR);
+    if (moveVec.lengthSq() > 0) moveVec.normalize().multiplyScalar(speed * dt);
+
+    const nx = THREE.MathUtils.clamp(camera.position.x + moveVec.x, -140, 140);
+    const nz = THREE.MathUtils.clamp(camera.position.z + moveVec.z, -140, 140);
+    if (!hitsWall(nx, camera.position.z, camera.position.y)) camera.position.x = nx;
+    if (!hitsWall(camera.position.x, nz, camera.position.y)) camera.position.z = nz;
+
+    if (inWater) {
+      bobTimer += dt * (isMoving ? 6.5 : 2.5);
+      const swimY = ayutthaya.waterLevel + 0.55 + Math.sin(bobTimer) * 0.08;
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, swimY, dt * 6);
+      velocityY = 0;
+      isGrounded = true;
+      if (isMoving && Math.random() < 0.12) {
+        vfx.spawnSparks(new THREE.Vector3(camera.position.x, ayutthaya.waterLevel + 0.1, camera.position.z), 2, 3, 0xbfe9ff);
+      }
+    } else {
+      if (keys['Space'] && isGrounded) { velocityY = isRidingHorse ? 9.2 : 7.8; isGrounded = false; }
+      velocityY -= 19 * dt;
+      camera.position.y += velocityY * dt;
+
+      const gY = getWalkableGroundY(camera.position.x, camera.position.z);
+      if (camera.position.y <= gY + eyeHeight) {
+        if (!isGrounded && velocityY < -4) landingDip = 0.28;
+        camera.position.y = gY + eyeHeight; velocityY = 0; isGrounded = true;
+        if (isMoving) {
+          bobTimer += dt * (isRidingHorse ? 14 : (isSprinting ? 13 : 9.5));
+          const bobY = Math.sin(bobTimer) * (isRidingHorse ? 0.11 : 0.08);
+          const bobX = Math.cos(bobTimer * 0.5) * 0.04;
+          camera.position.y += bobY * 0.35 - landingDip;
+          weaponHolder.position.y = THREE.MathUtils.lerp(weaponHolder.position.y, bobY * 0.18, dt * 10);
+          weaponHolder.position.x = THREE.MathUtils.lerp(weaponHolder.position.x, bobX * 0.25, dt * 10);
+          const step = Math.floor(bobTimer / Math.PI);
+          if (step !== lastStep) { lastStep = step; audio.playFootstep(); }
+        } else {
+          weaponHolder.position.y = THREE.MathUtils.lerp(weaponHolder.position.y, 0, dt * 8);
+          weaponHolder.position.x = THREE.MathUtils.lerp(weaponHolder.position.x, 0, dt * 8);
+        }
+      }
+      landingDip = THREE.MathUtils.lerp(landingDip, 0, dt * 8);
+    }
+
+    const gY = getWalkableGroundY(camera.position.x, camera.position.z);
+
+    // Sync Royal White Warhorse beneath player when mounted!
+    if (isRidingHorse && playerHorse) {
+      const lookDir = new THREE.Vector3();
+      camera.getWorldDirection(lookDir);
+      playerHorse.group.position.set(camera.position.x, gY, camera.position.z);
+      playerHorse.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+      if (isMoving) {
+        horseWalkPhase += dt * (isSprinting ? 16 : 10);
+        playerHorse.legs[0].rotation.x = Math.sin(horseWalkPhase) * 0.55;
+        playerHorse.legs[1].rotation.x = -Math.sin(horseWalkPhase) * 0.55;
+        playerHorse.legs[2].rotation.x = -Math.sin(horseWalkPhase) * 0.55;
+        playerHorse.legs[3].rotation.x = Math.sin(horseWalkPhase) * 0.55;
+      } else {
+        playerHorse.legs.forEach((l) => { l.rotation.x = THREE.MathUtils.lerp(l.rotation.x, 0, dt * 8); });
+      }
+    }
+
+    const look = new THREE.Vector3(); camera.getWorldDirection(look);
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    compassDir.textContent = dirs[Math.round((((Math.atan2(look.x, -look.z) * 180) / Math.PI) + 360) % 360 / 45) % 8];
+
+    if (inWater) {
+      locationLabel.textContent = '🌊 กำลังว่ายน้ำข้ามแม่น้ำคูเมือง';
+    } else if (Math.abs(camera.position.x) < 15 && camera.position.z < -65 && camera.position.z > -95) {
+      locationLabel.textContent = '👑 ภายในท้องพระโรง หอคำหลวง';
+    } else if (camera.position.y >= 5.5 && Math.abs(camera.position.x) < 55) {
+      locationLabel.textContent = '🏰 บนกำแพงเชิงเทินหอคำ';
+    } else if (Math.abs(camera.position.x) < 52 && camera.position.z < -14) {
+      locationLabel.textContent = '🏯 เขตพระราชฐาน หอคำเพลิงพระนาง';
+    } else {
+      locationLabel.textContent = '🌲 แนวป่าหน้าประตูวังหลวง';
+    }
+  }
+
+  // PAUSE ALL BATTLE AI & SHOOTING UNTIL PLAYER STARTS GAME (isPlaying())!
+  if (entities && isPlaying()) entities.update(dt, camera.position);
+  if (wildlife && isPlaying()) wildlife.update(dt, camera.position);
+  if (ayutthaya) ayutthaya.update(dt);
+  vfx.update(dt);
+
+  if (shakeIntensity > 0.01) {
+    camera.position.x += (Math.random() - 0.5) * shakeIntensity * 0.4;
+    camera.position.y += (Math.random() - 0.5) * shakeIntensity * 0.4;
+    shakeIntensity = Math.max(0, shakeIntensity - dt * 2.8);
+  }
+
+  renderer.render(scene, camera);
+}
+
+initWorld();
+animate();

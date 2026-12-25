@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>มหาศึกหอคำเพลิงพระนาง — 3D Full HD Battle Simulator</title>
+  <link rel="stylesheet" href="style.css?v=6" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="screen-flash"></div>
+
+  <!-- Crosshair -->
+  <div id="crosshair" class="hidden">
+    <div class="cross-dot"></div>
+  </div>
+
+  <!-- HUD Overlay -->
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <div class="hud-group">
+        <div class="pill hp-pill">👑 <b class="immortal-text">อมตะ</b></div>
+        <div class="pill">⚔️ สังหาร: <b id="kill-count">0</b></div>
+        <div class="pill">💥 อาคารพัง: <b id="destroy-count">0</b></div>
+        <div class="pill">🌲 ต้นไม้พัง: <b id="tree-count">0</b></div>
+        <div class="pill">🛡️ พวกพ้อง: <b id="ally-count">10</b></div>
+      </div>
+
+      <div class="hud-group">
+        <button id="hud-btn-restore" class="hud-btn">✨ ฟื้นฟูเมือง</button>
+        <button id="hud-btn-restart" class="hud-btn">🔄 เริ่มใหม่</button>
+        <button id="hud-btn-menu" class="hud-btn">⏸️ เมนู</button>
+        <div class="pill">
+          <span id="compass-dir">N</span>
+          <span class="divider">|</span>
+          <span id="location-label">เส้นทางป่าสู่หอคำหลวง</span>
+        </div>
+        <div class="pill">
+          <span id="fps-label">60 FPS</span>
+          <span class="divider">|</span>
+          <span id="time-label">แสงเย็นสีทอง</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Thai Song Lyrics Bar -->
+    <div id="song-bar" class="hidden">
+      <span class="song-icon">🎵</span>
+      <span id="song-lyric">♪ โอ้ละหนอ ดวงเดือนเอย พี่มาเว้า รักเจ้าสาวคำดวง... ♪</span>
+    </div>
+
+    <!-- Combat Toast -->
+    <div id="event-toast" class="hidden"></div>
+
+    <!-- Mahabharata YouTube BGM Player (appears when Mahabharata bosses spawn) -->
+    <div id="yt-bgm-box" class="hidden">
+      <div class="yt-bgm-label">🎵 เพลงศึกมหาภารตะ (YouTube)</div>
+      <iframe id="yt-bgm" width="220" height="48" allow="autoplay; encrypted-media" frameborder="0" src=""></iframe>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="powers-bar">
+        <div class="power-slot selected" id="slot-1">
+          <div class="power-key">1</div>
+          <div class="power-name">⚔️ ดาบหลวง</div>
+        </div>
+        <div class="power-slot" id="slot-2">
+          <div class="power-key">2</div>
+          <div class="power-name">🔫 ปืนคาบศิลา</div>
+        </div>
+        <div class="power-slot" id="slot-3">
+          <div class="power-key">3 / Q</div>
+          <div class="power-name">⚡ สายฟ้าฟาด</div>
+        </div>
+        <div class="power-slot" id="slot-4">
+          <div class="power-key">4 / คลิกขวา</div>
+          <div class="power-name">☄️ พลังทำลายล้าง</div>
+        </div>
+        <div class="power-slot" id="slot-5">
+          <div class="power-key">5</div>
+          <div class="power-name">🏹 ธนูหลวง</div>
+        </div>
+        <div class="power-slot" id="slot-6">
+          <div class="power-key">6 / V</div>
+          <div class="power-name">☀️ สุริยจักร</div>
+        </div>
+      </div>
+
+      <div class="controls-hint">
+        <span><b>คลิกซ้าย</b> โจมตี</span>
+        <span><b>R</b> ⚡ เติมสายฟ้า</span>
+        <span><b>P</b> ✨ ฟื้นฟูเมือง</span>
+        <span><b>V</b> ☀️ สุริยจักร</span>
+        <span><b>G + Scroll</b> 👑 บัลลังก์</span>
+        <span><b>X</b> 🐎 ม้าทรง</span>
+        <span><b>1-6</b> อาวุธ</span>
+        <span><b>T</b> เวลา</span>
+        <span><b>M</b> เสียง</span>
+        <span><b>H</b> เต็มจอ</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Start / Pause Menu Overlay -->
+  <div id="overlay">
+    <div class="menu-card">
+      <div class="badge">3D FULL HD BATTLE • หอคำเพลิงพระนาง</div>
+      <h1>มหาศึกหอคำเพลิงพระนาง</h1>
+      <p class="subtitle">
+        บุกตีประตูวังและกำแพงหอคำ ท่ามกลางห่าลูกธนู หอก และปืนใหญ่โบราณที่ระดมยิงลงมาจากเชิงเทิน!
+        ถือ <b>ดาบหลวง</b> และ <b>ปืนคาบศิลา</b> ร่วมรบกับพ่อมดและนักรบโบราณ หรือปลดปล่อย <b>สายฟ้า &amp; พลังทำลายล้าง</b>
+        ระเบิดอาคาร โค่นป่า และถล่มพื้นดินให้ยุบเป็นหลุม!
+      </p>
+
+      <div class="time-selector">
+        <button class="time-btn active" data-preset="golden">🌅 แสงเย็นสีทอง</button>
+        <button class="time-btn" data-preset="morning">🌫️ หมอกยามเช้า</button>
+        <button class="time-btn" data-preset="noon">☀️ กลางวัน</button>
+        <button class="time-btn" data-preset="night">🌙 กลางคืนประดับไฟ</button>
+      </div>
+
+      <div class="action-row">
+        <button id="btn-start" class="primary-btn">เข้าสู่สมรภูมิหอคำ</button>
+        <button id="btn-fullscreen" class="secondary-btn">เปิดเต็มจอ (Full HD)</button>
+        <button id="btn-restore-city" class="secondary-btn">✨ ฟื้นฟูเมือง</button>
+        <button id="btn-restart-game" class="secondary-btn">🔄 โหลดเกมใหม่</button>
+        <button id="btn-mobile-toggle" class="secondary-btn">📱 โหมดมือถือ (Touch)</button>
+      </div>
+
+      <div class="key-grid">
+        <div><kbd>1 / 2 + R</kbd> ⚔️ ดาบแผลไฟลุกเฉียง / 🔫 ปืนสายฟ้าแผ่</div>
+        <div><kbd>3 + R</kbd> ⚡⚡ ชาร์จยิงมหาบีมสายฟ้ากวาดเมืองหายทั้งแถบ</div>
+        <div><kbd>4 / คลิกขวา + R</kbd> ☄️🔥 เรียกฝนเพลิงและอุกาบาตยักษ์ถล่มเมืองยุบ</div>
+        <div><kbd>G + Scroll เมาส์</kbd> 👑 นั่งบัลลังก์ (ทหารแปรพักตร์ลากเจ้าหลวงมาประหาร + ซูมดูตัวเรา)</div>
+        <div><kbd>W A S D</kbd> พังประตูเมืองบุกสู่ท้องพระโรง</div>
+        <div><kbd>T / M / H</kbd> เปลี่ยนเวลา / เสียงเพลงไทย / เต็มจอ</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Touch Controls (COD Mobile / Roblox style) -->
+  <div id="mobile-controls" class="hidden">
+    <div id="joy-zone">
+      <div id="joy-base">
+        <div id="joy-knob"></div>
+      </div>
+    </div>
+    <div id="look-pad"></div>
+    <div id="mobile-actions">
+      <button id="m-fire" class="m-btn m-btn-lg">🔥 โจมตี</button>
+      <button id="m-jump" class="m-btn">🦘</button>
+      <button id="m-infuse" class="m-btn">⚡ R</button>
+      <button id="m-blast" class="m-btn">☄️</button>
+      <button id="m-surya" class="m-btn">☀️ V</button>
+      <button id="m-throne" class="m-btn">👑 G</button>
+      <button id="m-horse" class="m-btn">🐎 X</button>
+    </div>
+  </div>
+
+  <script type="module" src="main.js?v=6"></script>
+</body>
+</html>
