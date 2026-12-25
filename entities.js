@@ -1229,6 +1229,7 @@ export class EntityManager {
       this.vfx.spawnBloodPool(enemy.group.position);
       if (enemy.type === 'singer') {
         this.audio.setSingerVolume(0);
+        if (this.cb.onSingerKilled) this.cb.onSingerKilled();
         if (this.cb.showToast) this.cb.showToast('🎵 นางขับเสภาสิ้นชีพแล้ว เสียงเพลงเงียบลง...');
       } else if (enemy.type === 'cannon_crew' && this.cb.showToast) {
         this.cb.showToast('💣 พลปืนใหญ่ถูกสังหาร! ปืนใหญ่กระบอกนั้นหยุดยิงแล้ว');
@@ -1602,7 +1603,7 @@ export class EntityManager {
             e.model.rotation.x = 0.45 + Math.sin(this.bowTimer + e.wanderPhase) * 0.1;
           }
         });
-        if (this.singer && this.singer.alive) this.audio.setSingerVolume(0.85);
+        this.audio.setSingerVolume(0);
         return;
       }
     }
@@ -1615,12 +1616,12 @@ export class EntityManager {
       if (this.cb.showToast) this.cb.showToast('👑 เจ้าหลวงหอคำ ทหารดาบคู่ และปุโรหิตหลวง ลุกขึ้นต่อสู้!');
     }
 
-    // 1. Thai Singer NPC
+    // 1. Thai Singer NPC (music now plays via hidden YouTube BGM 7ZMKhnHJfCM!)
     if (this.singer && this.singer.alive) {
       if (this.singer.mixer && playerPos.distanceTo(this.singer.pos) < 75) this.singer.mixer.update(dt);
       this.singer.phase += dt * 1.4;
       this.singer.group.rotation.y = Math.sin(this.singer.phase * 0.5) * 0.18;
-      this.audio.setSingerVolume(THREE.MathUtils.clamp(1 - playerPos.distanceTo(this.singer.pos) / 95, 0.08, 1));
+      this.audio.setSingerVolume(0);
     }
 
     const livingAllies = this.allies.filter((a) => a.alive);

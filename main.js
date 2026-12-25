@@ -3,7 +3,7 @@ import { PointerLockControls } from 'three/addons/controls/PointerLockControls.j
 import { Sky } from 'three/addons/objects/Sky.js';
 import { GameAudio } from './audio.js?v=7';
 import { buildGrandHorKhamComplex } from './buildings.js?v=7';
-import { EntityManager, createHeadgear } from './entities.js?v=7';
+import { EntityManager, createHeadgear } from './entities.js?v=9';
 import { WildlifeManager } from './wildlife.js';
 import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=7';
 import { buildHorseMesh } from './mounts.js';
@@ -650,15 +650,16 @@ async function initWorld() {
       }
       showToast('✨ เมืองได้รับการฟื้นฟูทั้งหมด! ปลดล็อก 🏹 ธนูหลวง (กด 5) และ 🐎 ม้าทรงเจ้าหลวง (กด X)');
     },
+    onSingerKilled: () => {
+      singerAliveForBgm = false;
+      if (!mahabharataBgmActive) setYoutubeBgm(null);
+    },
     onMahabharataSpawn: () => {
+      mahabharataBgmActive = true;
+      currentBgmTrack = 'mahabharata';
+      setYoutubeBgm(MAHABHARATA_YT_ID);
+      audio.setSingerVolume(0);
       showToast('⚡🏹 มหาสงครามมหาภารตะ! อรชุน กรรณะ อัศวัตถามา และภีษมะ ปรากฏกาย!');
-      const ytBox = document.getElementById('yt-bgm-box');
-      const ytFrame = document.getElementById('yt-bgm');
-      if (ytFrame) {
-        ytFrame.src = 'https://www.youtube.com/embed/WS-yrDtl1L8?autoplay=1&loop=1&playlist=WS-yrDtl1L8';
-      }
-      if (ytBox) ytBox.classList.remove('hidden');
-      audio.setSingerVolume(0.08);
     },
     showToast,
   });
@@ -1261,15 +1262,45 @@ window.addEventListener('wheel', (e) => {
   }
 }, { passive: true });
 
+// Hidden YouTube Audio BGM Controller (Singer -> Stop on Death -> Mahabharata!)
+const SINGER_YT_ID = '7ZMKhnHJfCM';
+const MAHABHARATA_YT_ID = 'WS-yrDtl1L8';
+let currentBgmTrack = null;
+let ytBgmMuted = false;
+let singerAliveForBgm = true;
+let mahabharataBgmActive = false;
+
+function setYoutubeBgm(videoId) {
+  const ytFrame = document.getElementById('yt-bgm');
+  if (!ytFrame) return;
+  if (videoId && !ytBgmMuted) {
+    ytFrame.src = `https://www.youtube.com/embed/${videoId}?autoplay=1&loop=1&playlist=${videoId}`;
+  } else {
+    ytFrame.src = '';
+  }
+}
+
+function startActiveYoutubeBgm() {
+  audio.setSingerVolume(0);
+  if (mahabharataBgmActive) {
+    currentBgmTrack = 'mahabharata';
+    setYoutubeBgm(MAHABHARATA_YT_ID);
+  } else if (singerAliveForBgm) {
+    currentBgmTrack = 'singer';
+    setYoutubeBgm(SINGER_YT_ID);
+  }
+}
+
 btnStart.addEventListener('click', () => {
   audio.init();
+  if (!currentBgmTrack) startActiveYoutubeBgm();
   if (mobileMode) {
     mobilePlayActive = true;
     camera.rotation.order = 'YXZ';
     mobileYaw = camera.rotation.y;
     mobilePitch = camera.rotation.x;
     overlay.classList.add('hidden');
-    if (!hudHidden) { hud.classList.remove('hidden'); songBar.classList.remove('hidden'); }
+    if (!hudHidden) { hud.classList.remove('hidden'); }
     crosshair.classList.remove('hidden');
     if (mobileControlsEl) mobileControlsEl.classList.remove('hidden');
   } else {
@@ -1400,7 +1431,7 @@ document.querySelectorAll('.time-btn').forEach((b) => b.addEventListener('click'
 
 controls.addEventListener('lock', () => {
   overlay.classList.add('hidden');
-  if (!hudHidden) { hud.classList.remove('hidden'); songBar.classList.remove('hidden'); }
+  if (!hudHidden) { hud.classList.remove('hidden'); }
   crosshair.classList.remove('hidden');
 });
 controls.addEventListener('unlock', () => {
@@ -1438,7 +1469,13 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'KeyG' && isPlaying()) toggleThroneMode();
   if (e.code === 'KeyT') applyPreset(presetKeys[(presetIdx + 1) % presetKeys.length]);
   if (e.code === 'KeyF') { flashlightOn = !flashlightOn; flashlight.intensity = flashlightOn ? 34 : 0; }
-  if (e.code === 'KeyM') { audio.setMuted(!audio.muted); showToast(audio.muted ? '🔇 ปิดเสียง' : '🔊 เปิดเสียงเพลงไทยและสงคราม'); }
+  if (e.code === 'KeyM') {
+    audio.setMuted(!audio.muted);
+    ytBgmMuted = audio.muted;
+    const activeId = mahabharataBgmActive ? MAHABHARATA_YT_ID : (singerAliveForBgm ? SINGER_YT_ID : null);
+    setYoutubeBgm(activeId);
+    showToast(audio.muted ? '🔇 ปิดเสียง' : '🔊 เปิดเสียงเพลงและสงคราม');
+  }
   if (e.code === 'KeyU' && isPlaying()) { hudHidden = !hudHidden; hud.classList.toggle('hidden', hudHidden); crosshair.classList.toggle('hidden', hudHidden); }
   if (e.code === 'KeyH') { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.(); else document.exitFullscreen?.(); }
 });

@@ -6,7 +6,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>มหาศึกหอคำเพลิงพระนาง — 3D Full HD Battle Simulator</title>
-  <link rel="stylesheet" href="style.css?v=8" />
+  <link rel="stylesheet" href="style.css?v=9" />
   <script type="importmap">
     {
       "imports": {
@@ -64,10 +64,9 @@
     <!-- Combat Toast -->
     <div id="event-toast" class="hidden"></div>
 
-    <!-- Mahabharata YouTube BGM Player (appears when Mahabharata bosses spawn) -->
-    <div id="yt-bgm-box" class="hidden">
-      <div class="yt-bgm-label">🎵 เพลงศึกมหาภารตะ (YouTube)</div>
-      <iframe id="yt-bgm" width="220" height="48" allow="autoplay; encrypted-media" frameborder="0" src=""></iframe>
+    <!-- Hidden Off-Screen YouTube Audio Player (Singer & Mahabharata BGM — zero clutter!) -->
+    <div id="yt-bgm-box">
+      <iframe id="yt-bgm" width="1" height="1" allow="autoplay; encrypted-media" frameborder="0" src=""></iframe>
     </div>
 
     <div class="hud-bottom">
@@ -173,6 +172,6 @@
     </div>
   </div>
 
-  <script type="module" src="main.js?v=7"></script>
+  <script type="module" src="main.js?v=9"></script>
 </body>
 </html>
