@@ -113,6 +113,34 @@ export class EntityManager {
     this.ayutthayaData = null;
     this.fireHazards = [];
     this.breachChargeAnnounced = false;
+    this.cityBarrierActive = false;
+  }
+
+  _isInsideCity(pos) {
+    return !!pos && Math.abs(pos.x) <= 54 && pos.z <= -11.5 && pos.z >= -116;
+  }
+
+  setCityBarrier(active) {
+    this.cityBarrierActive = !!active;
+  }
+
+  reviveAllAllies() {
+    this.allies.forEach((a, idx) => {
+      a.alive = true;
+      a.hp = a.hasShield ? 165 : 115;
+      a.deathTime = 0;
+      a.group.rotation.x = 0;
+      a.group.rotation.z = 0;
+      if (a.model) { a.model.rotation.x = 0; a.model.rotation.z = 0; }
+      a.slashState = 0;
+      if (!a.isDefendingWall && !a.isRoyalBodyguard && a.group.position.z > -16) {
+        const ax = ((idx % 6) - 2.5) * 2.5;
+        const az = -34 - Math.floor(idx / 6) * 2.5;
+        a.group.position.set(ax, this.getGroundY(ax, az), az);
+      }
+    });
+    if (this.throneSeized) this._assignWallGarrison();
+    this._notifyAllyCount();
   }
 
   _isCityBreached() {
@@ -352,9 +380,9 @@ export class EntityManager {
         }
       }
 
-      // A. Partial Defection of remaining courtyard combatant enemies (~70% defect, ~30% stay loyal)
+      // A. 100% Defection of ALL surviving courtyard combatant enemies (no loyalists left!)
       const combatEnemies = this.enemies.filter((e) => e.alive && e.type !== 'king' && !e.isNonCombatant && !e.isInvader);
-      const keepLoyalCount = combatEnemies.length >= 4 ? Math.max(2, Math.floor(combatEnemies.length * 0.3)) : Math.min(1, combatEnemies.length);
+      const keepLoyalCount = 0;
       const loyalists = [];
       const defectors = [];
 
@@ -573,12 +601,11 @@ export class EntityManager {
       this.scene.add(ele.group);
 
       this.enemies.push({
-        type: 'war_elephant', isInvader: true, isBoss: true,
+        type: 'war_elephant', isInvader: true, isBoss: false,
         group: ele.group, model: ele.group, legs: ele.legs, trunk: ele.trunk, ears: ele.ears,
         mixer: rider.mixer, actions: rider.actions, currentAnim: 'Idle',
-        hp: 1800, maxHp: 1800, alive: true, deathTime: 0, speed: 4.5, attackRange: 4.8,
+        hp: 420, maxHp: 420, alive: true, deathTime: 0, speed: 4.5, attackRange: 4.8,
         attackCooldown: 0.8, walkPhase: 0, slashState: 0,
-        healCooldown: 10.0, isHealing: false, healTimer: 0,
       });
     });
 
@@ -661,10 +688,10 @@ export class EntityManager {
   spawnMahabharataBosses() {
     this.audio.playExplosion(true);
     const bosses = [
-      { x: -20, z: 78, hp: 3800, tintColor: 0x2a45a8, label: '🏹 อรชุน (Arjuna — ศรพรหมมาส/ศรีศักติ)' },
-      { x: -6, z: 82, hp: 3800, tintColor: 0xe6a117, label: '☀️ กรรณะ (Karna — บุตรสุริยเทพ)' },
-      { x: 8, z: 82, hp: 3800, tintColor: 0x8f1d45, label: '⚡ อัศวัตถามา (Ashwatthama — จอมเวทย์)' },
-      { x: 22, z: 78, hp: 3800, tintColor: 0xe8e4d8, label: '🛡️ ภีษมะ (Bhishma — จอมทัพมหาภารตะ)' },
+      { x: -20, z: 78, hp: 6200, tintColor: 0x2a45a8, label: '🏹 อรชุน (Arjuna — ศรพรหมมาส/ศรีศักติ)' },
+      { x: -6, z: 82, hp: 6800, tintColor: 0xe6a117, label: '☀️ กรรณะ (Karna — บุตรสุริยเทพ)' },
+      { x: 8, z: 82, hp: 6000, tintColor: 0x8f1d45, label: '⚡ อัศวัตถามา (Ashwatthama — จอมเวทย์)' },
+      { x: 22, z: 78, hp: 6500, tintColor: 0xe8e4d8, label: '🛡️ ภีษมะ (Bhishma — จอมทัพมหาภารตะ)' },
     ];
     const haloMat = new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.9 });
     bosses.forEach((b) => {
@@ -869,7 +896,7 @@ export class EntityManager {
       });
       dm.group.position.set(x, this.getGroundY(x, z), z);
       this.scene.add(dm.group);
-      this.enemies.push({ type: 'dualsword', isBoss: true, ...dm, hp: 1200, maxHp: 1200, alive: true, speed: 6.2, attackRange: 2.6, attackCooldown: 0, isThroneSquad: true, healCooldown: 10.0, isHealing: false, healTimer: 0 });
+      this.enemies.push({ type: 'dualsword', isBoss: false, ...dm, hp: 160, maxHp: 160, alive: true, speed: 6.2, attackRange: 2.6, attackCooldown: 0, isThroneSquad: true });
     });
 
     // ปุโรหิตหลวง
@@ -880,7 +907,7 @@ export class EntityManager {
       });
       pm.group.position.set(x, this.getGroundY(x, z), z);
       this.scene.add(pm.group);
-      this.enemies.push({ type: 'purohit', isBoss: true, ...pm, hp: 1200, maxHp: 1200, alive: true, speed: 4.2, attackRange: 18, attackCooldown: 1.5, isThroneSquad: true, healCooldown: 10.0, isHealing: false, healTimer: 0 });
+      this.enemies.push({ type: 'purohit', isBoss: false, ...pm, hp: 150, maxHp: 150, alive: true, speed: 4.2, attackRange: 18, attackCooldown: 1.5, isThroneSquad: true });
     });
 
     // 2. CANNON CREWMEN
@@ -1081,6 +1108,15 @@ export class EntityManager {
       // Gently steer along the wall toward the front gate (x = 0) instead of clipping!
       const slideX = nx + Math.sign(-nx) * moveSpeed * dt * 0.65;
       if (!this._hitsCollider(slideX, oz, radius)) nx = slideX;
+    }
+
+    // Sacred City Barrier blocks enemies/bosses outside from entering the city!
+    if (this.cityBarrierActive && !this.allies.includes(ent)) {
+      const wasInside = this._isInsideCity({ x: ox, z: oz });
+      if (!wasInside && this._isInsideCity({ x: nx, z: nz })) {
+        nx = ox;
+        nz = oz;
+      }
     }
 
     ent.group.position.x = nx;
@@ -1291,6 +1327,7 @@ export class EntityManager {
 
     this.enemyProjectiles.push({
       mesh, kind, gravity, life: 4.5,
+      fromInside: this._isInsideCity(origin),
       vel: new THREE.Vector3((dx / Math.max(0.1, horizDist)) * speed, vy, (dz / Math.max(0.1, horizDist)) * speed),
     });
   }
@@ -1509,19 +1546,22 @@ export class EntityManager {
       h.tick += dt;
       if (h.tick >= 0.9) {
         h.tick = 0;
-        this.allies.forEach((al) => {
-          if (al.alive && al.group.position.distanceTo(h.pos) <= h.radius) this.damageAlly(al, 55);
-        });
-        this.villagers.forEach((v) => {
-          if (v.alive && v.group.position.distanceTo(h.pos) <= h.radius) this.damageVillager(v, 65);
-        });
-        this.enemies.forEach((en) => {
-          if (en.alive && en.isNonCombatant && !en.isQueen && en.group.position.distanceTo(h.pos) <= h.radius) {
-            this.damageEnemy(en, 55, true, 'divine', 'boss');
-          }
-        });
-        if (playerPos.distanceTo(h.pos) <= h.radius && this.cb.onPlayerHit) this.cb.onPlayerHit(h);
-        if (this.cb.onBossCityDamage) this.cb.onBossCityDamage(h.pos, h.radius, 220, 'divine');
+        const blockedByBarrier = this.cityBarrierActive && !h.fromInside && this._isInsideCity(h.pos);
+        if (!blockedByBarrier) {
+          this.allies.forEach((al) => {
+            if (al.alive && al.group.position.distanceTo(h.pos) <= h.radius) this.damageAlly(al, 55);
+          });
+          this.villagers.forEach((v) => {
+            if (v.alive && v.group.position.distanceTo(h.pos) <= h.radius) this.damageVillager(v, 65);
+          });
+          this.enemies.forEach((en) => {
+            if (en.alive && en.isNonCombatant && !en.isQueen && en.group.position.distanceTo(h.pos) <= h.radius) {
+              this.damageEnemy(en, 55, true, 'divine', 'boss');
+            }
+          });
+          if (playerPos.distanceTo(h.pos) <= h.radius && this.cb.onPlayerHit) this.cb.onPlayerHit(h);
+          if (this.cb.onBossCityDamage) this.cb.onBossCityDamage(h.pos, h.radius, 220, 'divine', h.originPos || h.pos);
+        }
       }
       if (h.timer <= 0) this.fireHazards.splice(i, 1);
     }
@@ -1752,10 +1792,22 @@ export class EntityManager {
         const dz = playerPos.z - e.group.position.z;
         e.group.rotation.y = Math.atan2(dx, dz);
         const breached = this._isCityBreached();
-        const goalZ = breached ? -36 : e.standoffZ;
-        if (e.group.position.z > goalZ) {
+        if (breached && !this.cityBarrierActive) {
+          // Storm straight through the breached front gate/wall deep into the city!
+          if (e.group.position.z > -15) {
+            const gx = 0 - e.group.position.x;
+            const gz = -16 - e.group.position.z;
+            this._setAnim(e, 'Run');
+            this._moveEntitySafe(e, gx, gz, e.speed * 1.15, dt, 0.8);
+          } else if (e.group.position.z > -78) {
+            this._setAnim(e, 'Run');
+            this._moveEntitySafe(e, dx, -78 - e.group.position.z, e.speed, dt, 0.8);
+          } else {
+            this._setAnim(e, 'Idle');
+          }
+        } else if (e.group.position.z > e.standoffZ) {
           this._setAnim(e, 'Run');
-          this._moveEntitySafe(e, breached ? dx : 0, -1, e.speed, dt, 0.8);
+          this._moveEntitySafe(e, 0, -1, e.speed, dt, 0.8);
         } else {
           this._setAnim(e, 'Idle');
         }
@@ -1784,27 +1836,38 @@ export class EntityManager {
             // 2. ศรีศักติ (Sri Shakti — city-wide branching lightning!)
             this.audio.playLightning(1.0);
             this.vfx.spawnCityWideShaktiLightning(origin, chosenTarget);
-            if (this.cb.onBossCityDamage) this.cb.onBossCityDamage(chosenTarget, 45, 900, 'divine');
-            livingAllies.forEach((al) => {
-              if (al.group.position.distanceTo(chosenTarget) < 45) this.damageAlly(al, 120);
-            });
-            this.villagers.forEach((v) => {
-              if (v.alive && v.group.position.distanceTo(chosenTarget) < 45) this.damageVillager(v, 120);
-            });
-            this.enemies.forEach((en) => {
-              if (en.alive && en.isNonCombatant && !en.isQueen && en.group.position.distanceTo(chosenTarget) < 45) {
-                this.damageEnemy(en, 120, false, 'divine', 'boss');
-              }
-            });
-            if (playerPos.distanceTo(chosenTarget) < 45 && this.cb.onPlayerHit) this.cb.onPlayerHit(e);
-            if (this.cb.showToast) this.cb.showToast('⚡🌩️ ศรีศักติ! สายฟ้ามหาภารตะฟาดกระจายทำลายทั่วทั้งเมือง!');
+            if (this.cityBarrierActive && !this._isInsideCity(e.group.position) && this._isInsideCity(chosenTarget)) {
+              this.vfx.spawnSparks(chosenTarget, 18, 16, 0x7df3ff);
+              if (this.cb.showToast) this.cb.showToast('🛡️ บาเรียศักดิ์สิทธิ์สะท้อนพลังเทพมหาภารตะไว้ได้ทั้งหมด!');
+            } else {
+              if (this.cb.onBossCityDamage) this.cb.onBossCityDamage(chosenTarget, 45, 900, 'divine', origin);
+              livingAllies.forEach((al) => {
+                if (al.group.position.distanceTo(chosenTarget) < 45) this.damageAlly(al, 120);
+              });
+              this.villagers.forEach((v) => {
+                if (v.alive && v.group.position.distanceTo(chosenTarget) < 45) this.damageVillager(v, 120);
+              });
+              this.enemies.forEach((en) => {
+                if (en.alive && en.isNonCombatant && !en.isQueen && en.group.position.distanceTo(chosenTarget) < 45) {
+                  this.damageEnemy(en, 120, false, 'divine', 'boss');
+                }
+              });
+              if (playerPos.distanceTo(chosenTarget) < 45 && this.cb.onPlayerHit) this.cb.onPlayerHit(e);
+              if (this.cb.showToast) this.cb.showToast('⚡🌩️ ศรีศักติ! สายฟ้ามหาภารตะฟาดกระจายทำลายทั่วทั้งเมือง!');
+            }
           } else if (roll < 0.80) {
             // 3. ทะเลเพลิงมหาบรรลัยกัลป์ (Sea of Fire — Agneyastra!)
-            this.audio.playExplosion(true);
-            this.vfx.spawnSeaOfFire(chosenTarget, 26);
-            this.fireHazards.push({ pos: chosenTarget.clone(), radius: 26, timer: 9.0, tick: 0 });
-            if (this.cb.onBossCityDamage) this.cb.onBossCityDamage(chosenTarget, 26, 550, 'divine');
-            if (this.cb.showToast) this.cb.showToast('🔥🌊 บอสเสกทะเลเพลิงมหาบรรลัยกัลป์เผาผลาญทั่วเมือง!');
+            if (this.cityBarrierActive && !this._isInsideCity(e.group.position) && this._isInsideCity(chosenTarget)) {
+              this.vfx.spawnSparks(chosenTarget, 18, 16, 0x7df3ff);
+              if (this.cb.showToast) this.cb.showToast('🛡️ บาเรียศักดิ์สิทธิ์สะท้อนทะเลเพลิงไว้ได้ทั้งหมด!');
+            } else {
+              this.audio.playExplosion(true);
+              this.vfx.spawnSeaOfFire(chosenTarget, 26);
+              const fromIn = this._isInsideCity(origin);
+              this.fireHazards.push({ pos: chosenTarget.clone(), radius: 26, timer: 9.0, tick: 0, fromInside: fromIn, originPos: origin.clone() });
+              if (this.cb.onBossCityDamage) this.cb.onBossCityDamage(chosenTarget, 26, 550, 'divine', origin);
+              if (this.cb.showToast) this.cb.showToast('🔥🌊 บอสเสกทะเลเพลิงมหาบรรลัยกัลป์เผาผลาญทั่วเมือง!');
+            }
           } else {
             // 4. ห่าศรเพลิงอัคนี (3-Shot Fire-Meteor Barrage!)
             this.audio.playArrowWhoosh();
@@ -2198,6 +2261,14 @@ export class EntityManager {
       ep.mesh.position.addScaledVector(ep.vel, dt);
       if (ep.kind !== 'cannonball') ep.mesh.lookAt(ep.mesh.position.clone().add(ep.vel));
       else if (Math.random() < 0.35) this.vfx.spawnSmokePlume(ep.mesh.position, 1, 0.8, 0.8, 0x555555);
+
+      // Sacred City Barrier intercepts ALL incoming enemy projectiles fired from outside!
+      if (this.cityBarrierActive && !ep.fromInside && this._isInsideCity(ep.mesh.position)) {
+        this.vfx.spawnSparks(ep.mesh.position, 14, 14, 0x7df3ff);
+        this.scene.remove(ep.mesh);
+        this.enemyProjectiles.splice(i, 1);
+        continue;
+      }
 
       const groundY = this.getGroundY(ep.mesh.position.x, ep.mesh.position.z);
       const hitPlayer = ep.mesh.position.distanceTo(playerPos) < 1.6;

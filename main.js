@@ -1,17 +1,17 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { GameAudio } from './audio.js?v=6';
-import { buildGrandHorKhamComplex } from './buildings.js?v=6';
-import { EntityManager, createHeadgear } from './entities.js?v=6';
+import { GameAudio } from './audio.js?v=7';
+import { buildGrandHorKhamComplex } from './buildings.js?v=7';
+import { EntityManager, createHeadgear } from './entities.js?v=7';
 import { WildlifeManager } from './wildlife.js';
-import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=6';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=7';
 import { buildHorseMesh } from './mounts.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { VFXManager } from './vfx.js?v=6';
+import { VFXManager } from './vfx.js?v=7';
 import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
 import { loadAllExternalAssets } from './assets_loader.js';
-import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=6';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=7';
 
 // ============================================================================
 // 1. FALLBACK PROCEDURAL TEXTURES
@@ -67,7 +67,7 @@ const textures = {
 // ============================================================================
 const container = document.getElementById('canvas-container');
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.1, 650);
+const camera = new THREE.PerspectiveCamera(80, window.innerWidth / window.innerHeight, 0.1, 650);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -228,6 +228,10 @@ let ayutthaya = null;
 let entities = null;
 let wildlife = null;
 let playerAvatar = null;
+let tpAvatar = null;
+let isThirdPerson = false;
+let cityBarrierActive = false;
+const _savedCamPos = new THREE.Vector3();
 let beamChargeState = null;
 let suryaChargeState = null;
 let cosmicSkyFade = 0;
@@ -486,6 +490,45 @@ async function initWorld() {
     avatarGroup.visible = false;
     scene.add(avatarGroup);
     playerAvatar = avatarGroup;
+
+    // Build Standing Animated 3rd-Person Avatar (toggle with C!)
+    const tpGroup = new THREE.Group();
+    const tpModel = SkeletonUtils.clone(externalAssets.soldierGLTF.scene);
+    tpModel.rotation.y = Math.PI;
+    tpModel.scale.setScalar(1.14);
+    tpModel.traverse((c) => {
+      if (c.isMesh) {
+        c.castShadow = false;
+        c.material = c.material.clone();
+        c.material.color.lerp(goldCrimson, 0.6);
+      }
+    });
+    tpGroup.add(tpModel);
+    const tpMixer = new THREE.AnimationMixer(tpModel);
+    const tpActions = {};
+    externalAssets.soldierGLTF.animations.forEach((clip) => { tpActions[clip.name] = tpMixer.clipAction(clip); });
+    if (tpActions['Idle']) tpActions['Idle'].play();
+    let tpHead = null, tpHand = null;
+    tpModel.traverse((n) => {
+      if (!n.isBone) return;
+      if (n.name.includes('Head') && !tpHead) tpHead = n;
+      if (n.name.includes('RightHand') && !tpHand) tpHand = n;
+    });
+    if (tpHead) {
+      const cMesh = createHeadgear('crown');
+      cMesh.scale.setScalar(102);
+      cMesh.position.set(0, 8, 0);
+      tpHead.add(cMesh);
+    }
+    if (tpHand) {
+      const sMesh = createDetailedThaiSword(1.05);
+      sMesh.rotation.set(Math.PI / 2, 0, 0);
+      sMesh.scale.multiplyScalar(92);
+      tpHand.add(sMesh);
+    }
+    tpGroup.visible = false;
+    scene.add(tpGroup);
+    tpAvatar = { group: tpGroup, model: tpModel, mixer: tpMixer, actions: tpActions, currentAnim: 'Idle' };
   }
 
   // Upgrade FPS Gun Viewmodel to REAL photoscanned Poly Haven Rifle!
@@ -581,10 +624,12 @@ async function initWorld() {
         }
       });
     },
-    onBossCityDamage: (center, radius, dmg, tier = 'divine') => {
-      // Mahabharata bosses destroy ALL city buildings, palaces, chedis, walls, gate & trees!
-      damageBuildingsInRadius(center, radius, dmg, false, false, tier);
-      destroyTreesInRadius(center, radius * 0.85);
+    onBossCityDamage: (center, radius, dmg, tier = 'divine', sourcePos = null) => {
+      // Mahabharata bosses destroy ALL city buildings, palaces, chedis, walls, gate & trees (unless barrier blocks!)
+      damageBuildingsInRadius(center, radius, dmg, false, false, tier, sourcePos);
+      if (!(cityBarrierActive && isInsideCityPoint(center) && sourcePos && !isInsideCityPoint(sourcePos))) {
+        destroyTreesInRadius(center, radius * 0.85);
+      }
     },
     onThroneSeized: () => {
       // Restore full city, craters, and trees!
@@ -650,9 +695,24 @@ function getAimTargetPoint(maxDist = 140) {
   return fallback;
 }
 
+function isInsideCityPoint(p) {
+  return !!p && Math.abs(p.x) <= 55 && p.z <= -10.5 && p.z >= -117;
+}
+
 let lastFortressToast = 0;
-function damageSpecificBuilding(b, dmg, hitPos, silentBatch = false, tier = 'normal') {
+function damageSpecificBuilding(b, dmg, hitPos, silentBatch = false, tier = 'normal', sourcePos = null) {
   if (!b || b.destroyed) return;
+  if (cityBarrierActive && isInsideCityPoint(b.worldPos) && sourcePos && !isInsideCityPoint(sourcePos)) {
+    if (!silentBatch) {
+      vfx.spawnSparks(hitPos || b.worldPos, 12, 12, 0x7df3ff);
+      const now = performance.now();
+      if (now - lastFortressToast > 2600) {
+        lastFortressToast = now;
+        showToast('🛡️ บาเรียศักดิ์สิทธิ์ปกป้องเมืองไว้ 100%! (ทำลายได้จากข้างในหรือยกเลิกที่หอเทวาลัย)');
+      }
+    }
+    return;
+  }
   let finalDmg = dmg;
   if (b.isFortressWall) {
     if (tier === 'normal') {
@@ -696,15 +756,46 @@ function damageSpecificBuilding(b, dmg, hitPos, silentBatch = false, tier = 'nor
   }
 }
 
-function damageBuildingsInRadius(center, radius, dmg, onlyCityWalls = false, silentBatch = false, tier = 'normal') {
+function damageBuildingsInRadius(center, radius, dmg, onlyCityWalls = false, silentBatch = false, tier = 'normal', sourcePos = null) {
   if (!palace) return;
   palace.destructibles.forEach((b) => {
     if (b.destroyed) return;
     if (onlyCityWalls && !b.isCityWall) return;
     if (b.worldPos.distanceTo(center) <= radius + b.radius) {
-      damageSpecificBuilding(b, dmg, center, silentBatch, tier);
+      damageSpecificBuilding(b, dmg, center, silentBatch, tier, sourcePos);
     }
   });
+}
+
+function toggleThirdPerson() {
+  isThirdPerson = !isThirdPerson;
+  weaponHolder.visible = !isThirdPerson && !isSeatedOnThrone;
+  if (tpAvatar) tpAvatar.group.visible = isThirdPerson && !isSeatedOnThrone;
+  showToast(isThirdPerson ? '🎥 มุมมองบุคคลที่ 3 (กด C เพื่อสลับกลับ)' : '👁️ มุมมองบุคคลที่ 1');
+}
+
+function prayAtDevalaya() {
+  if (!entities || !palace) return;
+  const dPos = palace.devalayaPos;
+  const dist = dPos ? camera.position.distanceTo(dPos) : 999;
+  if (dist <= 11.5) {
+    entities.reviveAllAllies();
+    cityBarrierActive = !cityBarrierActive;
+    if (palace.cityBarrierMesh) palace.cityBarrierMesh.visible = cityBarrierActive;
+    entities.setCityBarrier(cityBarrierActive);
+    flashScreen('rgba(110, 240, 255, 0.45)', 0.5);
+    audio.playLightning(0.4);
+    showToast(cityBarrierActive
+      ? '🙏✨ ขอพรเทวรูปสำเร็จ! ชุบชีวิตทหารทั้งหมด & กางบาเรียศักดิ์สิทธิ์ป้องกันเมือง 100%!'
+      : '🙏 ชุบชีวิตทหารทั้งหมด & ยกเลิกบาเรียป้องกันเมืองแล้ว');
+  } else if (cityBarrierActive) {
+    cityBarrierActive = false;
+    if (palace.cityBarrierMesh) palace.cityBarrierMesh.visible = false;
+    entities.setCityBarrier(false);
+    showToast('🛡️ ยกเลิกบาเรียป้องกันเมืองแล้ว');
+  } else {
+    showToast('🏛️ เดินเข้าไปในหอเทวาลัย (ซ้ายหน้าลานวัง) เพื่อขอพรชุบชีวิตทหารและกางบาเรีย!');
+  }
 }
 
 function restoreCityNow() {
@@ -1187,6 +1278,8 @@ btnStart.addEventListener('click', () => {
 });
 document.getElementById('btn-restore-city')?.addEventListener('click', () => restoreCityNow());
 document.getElementById('btn-restart-game')?.addEventListener('click', () => window.location.reload());
+document.getElementById('hud-btn-cam')?.addEventListener('click', (e) => { e.stopPropagation(); toggleThirdPerson(); });
+document.getElementById('hud-btn-pray')?.addEventListener('click', (e) => { e.stopPropagation(); prayAtDevalaya(); });
 document.getElementById('hud-btn-restore')?.addEventListener('click', (e) => { e.stopPropagation(); restoreCityNow(); });
 document.getElementById('hud-btn-restart')?.addEventListener('click', (e) => { e.stopPropagation(); window.location.reload(); });
 document.getElementById('hud-btn-menu')?.addEventListener('click', (e) => { e.stopPropagation(); enterMenu(); });
@@ -1296,6 +1389,8 @@ bindMobileBtn('m-blast', () => castDestructionBlast());
 bindMobileBtn('m-surya', () => castSuryaChakra());
 bindMobileBtn('m-throne', () => toggleThroneMode());
 bindMobileBtn('m-horse', () => toggleMountHorse());
+bindMobileBtn('m-cam', () => toggleThirdPerson());
+bindMobileBtn('m-pray', () => prayAtDevalaya());
 
 document.getElementById('btn-fullscreen').addEventListener('click', () => {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
@@ -1333,6 +1428,8 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Digit5') selectWeapon(5);
   if (e.code === 'Digit6') selectWeapon(6);
   if (e.code === 'KeyP' && isPlaying()) restoreCityNow();
+  if (e.code === 'KeyC' && isPlaying()) toggleThirdPerson();
+  if (e.code === 'KeyB' && isPlaying()) prayAtDevalaya();
   if (e.code === 'KeyV' && isPlaying()) castSuryaChakra();
   if (e.code === 'KeyX' && isPlaying()) toggleMountHorse();
   if (e.code === 'KeyQ' && isPlaying()) castLightning();
@@ -1536,8 +1633,8 @@ function animate() {
     const speed = inWater ? 3.2 : (isRidingHorse ? (isSprinting ? 24.0 : 15.0) : (isSprinting ? 16.5 : 8.5));
     const eyeHeight = isRidingHorse ? 2.95 : 1.82;
 
-    // Realistic dynamic FOV kick when sprinting or galloping!
-    const targetFov = isSprinting ? 76 : (isRidingHorse && isMoving ? 72 : 68);
+    // Realistic dynamic FOV kick (wider base FOV 80°!)
+    const targetFov = isSprinting ? 88 : (isRidingHorse && isMoving ? 85 : 80);
     if (Math.abs(camera.fov - targetFov) > 0.1) {
       camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, dt * 7);
       camera.updateProjectionMatrix();
@@ -1613,6 +1710,8 @@ function animate() {
 
     if (inWater) {
       locationLabel.textContent = '🌊 กำลังว่ายน้ำข้ามแม่น้ำคูเมือง';
+    } else if (palace?.devalayaPos && camera.position.distanceTo(palace.devalayaPos) < 8.5) {
+      locationLabel.textContent = '🏛️ หอเทวาลัยศักดิ์สิทธิ์ (กด B ขอพร/บาเรีย)';
     } else if (Math.abs(camera.position.x) < 15 && camera.position.z < -65 && camera.position.z > -95) {
       locationLabel.textContent = '👑 ภายในท้องพระโรง หอคำหลวง';
     } else if (camera.position.y >= 5.5 && Math.abs(camera.position.x) < 55) {
@@ -1630,13 +1729,48 @@ function animate() {
   if (ayutthaya) ayutthaya.update(dt);
   vfx.update(dt);
 
+  if (palace?.cityBarrierMesh?.visible) {
+    palace.cityBarrierMesh.rotation.y += dt * 0.12;
+  }
+
   if (shakeIntensity > 0.01) {
     camera.position.x += (Math.random() - 0.5) * shakeIntensity * 0.4;
     camera.position.y += (Math.random() - 0.5) * shakeIntensity * 0.4;
     shakeIntensity = Math.max(0, shakeIntensity - dt * 2.8);
   }
 
+  // 3rd-Person Camera Offset & Standing Avatar Sync
+  let restoreCamAfterRender = false;
+  if (isThirdPerson && !isSeatedOnThrone && tpAvatar) {
+    const lookDir = new THREE.Vector3();
+    camera.getWorldDirection(lookDir);
+    const groundY = getWalkableGroundY(camera.position.x, camera.position.z);
+    tpAvatar.group.visible = true;
+    tpAvatar.group.position.set(camera.position.x, groundY, camera.position.z);
+    tpAvatar.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+    const mv = (keys['KeyW'] || keys['KeyS'] || keys['KeyA'] || keys['KeyD'] || Math.abs(mobileMoveF) > 0.08 || Math.abs(mobileMoveR) > 0.08);
+    const sp = mv && (keys['ShiftLeft'] || keys['ShiftRight'] || mobileSprint);
+    const wantAnim = mv ? (sp ? 'Run' : 'Walk') : 'Idle';
+    if (tpAvatar.currentAnim !== wantAnim && tpAvatar.actions[wantAnim]) {
+      tpAvatar.actions[tpAvatar.currentAnim]?.fadeOut(0.15);
+      tpAvatar.actions[wantAnim].reset().fadeIn(0.15).play();
+      tpAvatar.currentAnim = wantAnim;
+    }
+    tpAvatar.mixer.update(dt);
+
+    _savedCamPos.copy(camera.position);
+    camera.position.addScaledVector(lookDir, -6.2);
+    camera.position.y = Math.max(getWalkableGroundY(camera.position.x, camera.position.z) + 0.85, camera.position.y + 1.2);
+    restoreCamAfterRender = true;
+  } else if (tpAvatar) {
+    tpAvatar.group.visible = false;
+  }
+
   renderer.render(scene, camera);
+
+  if (restoreCamAfterRender) {
+    camera.position.copy(_savedCamPos);
+  }
 }
 
 initWorld();

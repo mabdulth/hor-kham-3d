@@ -377,6 +377,48 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
     }
     hk.add(queenThrone);
 
+    // Hor Kham Interior Royal Decor: 4 golden 7-tier umbrellas, 6 offering pedestals, 4 standing lamps, 4 royal banners
+    [[-4.6, -7.2], [4.6, -7.2], [-5.8, -3.5], [5.8, -3.5]].forEach(([ux, uz]) => {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 6.2, 8), mats.gold);
+      pole.position.set(ux, floorY + 3.1, uz);
+      hk.add(pole);
+      for (let t = 0; t < 7; t++) {
+        const tierR = 1.05 - t * 0.11;
+        const tier = new THREE.Mesh(new THREE.ConeGeometry(tierR, 0.28, 10), t % 2 === 0 ? mats.gold : mats.crimson);
+        tier.position.set(ux, floorY + 3.5 + t * 0.36, uz);
+        hk.add(tier);
+      }
+    });
+    [-3.2, 3.2].forEach((px) => {
+      [-2, 2, 6].forEach((pz) => {
+        const pedBase = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, 0.85, 8), mats.gold);
+        pedBase.position.set(px, floorY + 0.425, pz);
+        hk.add(pedBase);
+        const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.22, 0.28, 10), mats.gold);
+        bowl.position.set(px, floorY + 0.96, pz);
+        hk.add(bowl);
+        const lotus = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.52, 8), mats.crimson);
+        lotus.position.set(px, floorY + 1.32, pz);
+        hk.add(lotus);
+      });
+    });
+    [[-8.2, -5], [8.2, -5], [-8.2, 5], [8.2, 5]].forEach(([lx, lz]) => {
+      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.18, 2.8, 6), mats.gold);
+      lamp.position.set(lx, floorY + 1.4, lz);
+      hk.add(lamp);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffe299 }));
+      bulb.position.set(lx, floorY + 2.95, lz);
+      hk.add(bulb);
+    });
+    [[-10.4, -4], [-10.4, 4], [10.4, -4], [10.4, 4]].forEach(([bx, bz]) => {
+      const banner = new THREE.Mesh(new THREE.BoxGeometry(0.1, 3.6, 1.35), mats.crimson);
+      banner.position.set(bx, floorY + 5.2, bz);
+      hk.add(banner);
+      const bTrim = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.25, 1.45), mats.gold);
+      bTrim.position.set(bx, floorY + 3.4, bz);
+      hk.add(bTrim);
+    });
+
     const throneLight = new THREE.PointLight(0xffca66, 26, 34, 1.4);
     throneLight.position.set(0, floorY + 7.2, -2);
     hk.add(throneLight);
@@ -403,6 +445,52 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
     const rug = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.06, 12), mats.carpet);
     rug.position.set(0, floorY + 0.04, 0);
     pav.add(rug);
+
+    // Rich Pavilion Interior Decor: royal daybed, tea table, golden folding screens, lotus vases & lamps
+    const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.55, 2.1), mats.darkWood);
+    bedFrame.position.set(0, floorY + 0.28, -4.2);
+    pav.add(bedFrame);
+    const mattress = new THREE.Mesh(new THREE.BoxGeometry(3.85, 0.22, 1.85), mats.crimson);
+    mattress.position.set(0, floorY + 0.64, -4.2);
+    pav.add(mattress);
+    [-1.4, 1.4].forEach((px) => {
+      const pillow = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.3, 8), mats.gold);
+      pillow.rotation.x = Math.PI / 2;
+      pillow.position.set(px, floorY + 0.88, -4.2);
+      pav.add(pillow);
+    });
+    [[-1.95, -5.1], [1.95, -5.1], [-1.95, -3.3], [1.95, -3.3]].forEach(([px, pz]) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.4, 6), mats.gold);
+      post.position.set(px, floorY + 1.2, pz);
+      pav.add(post);
+    });
+    // Low teak tea table with golden tray & teapot
+    const table = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.48, 1.2), mats.darkWood);
+    table.position.set(0, floorY + 0.24, 0.2);
+    pav.add(table);
+    const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.42, 0.08, 10), mats.gold);
+    tray.position.set(0, floorY + 0.52, 0.2);
+    pav.add(tray);
+    const pot = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), mats.gold);
+    pot.position.set(0, floorY + 0.68, 0.2);
+    pav.add(pot);
+    // 2 golden folding screens & lotus vases/lamps
+    [-4.5, 4.5].forEach((sx) => {
+      const screen = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.6, 2.8), mats.gold);
+      screen.position.set(sx, floorY + 1.3, -2.5);
+      screen.rotation.y = sx < 0 ? 0.35 : -0.35;
+      pav.add(screen);
+      const vase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.9, 8), mats.gold);
+      vase.position.set(sx, floorY + 0.45, 3.8);
+      pav.add(vase);
+      const lPost = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.14, 2.5, 6), mats.gold);
+      lPost.position.set(sx * 0.78, floorY + 1.25, 3.8);
+      pav.add(lPost);
+      const lOrb = new THREE.Mesh(new THREE.SphereGeometry(0.19, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffe299 }));
+      lOrb.position.set(sx * 0.78, floorY + 2.62, 3.8);
+      pav.add(lOrb);
+    });
+
     const pLight = null; // Removed extra PointLights for 60 FPS!
     pav.add(buildPyatthatRoof(17.5, 17.5, 5, floorY + 6.8, mats, true));
     const pavRec = registerBuilding(sp.name, pav, new THREE.Vector3(wx, baseY + 6, wz), 11, 130, ownCol);
@@ -458,7 +546,8 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
     lintel.position.set(0, 10.2, 0);
     gate.add(lintel);
     gate.add(buildPyatthatRoof(16.5, 7.2, 5, 11.4, mats, true));
-    registerBuilding('ซุ้มประตูวังหลวง', gate, new THREE.Vector3(0, baseY + 10, complexZ + lz), 8, 180, ownCol, true);
+    const gateArchRec = registerBuilding('ซุ้มประตูวังหลวง', gate, new THREE.Vector3(0, baseY + 10, complexZ + lz), 8, 8000, ownCol, true);
+    gateArchRec.isFortressWall = true;
 
     // CLOSED HEAVY DOUBLE CITY GATE DOORS (Blocks entry until destroyed!)
     const doorsGroup = new THREE.Group();
@@ -656,6 +745,131 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
     registerBuilding('บังเกอร์ไม้', barGroup, new THREE.Vector3(cs.x, baseY + 0.8, cs.z), 2.2, 45, [], true);
   });
 
+  // 7. หอเทวาลัยศักดิ์สิทธิ์ (DEVALAYA SHRINE — ขอพรชุบชีวิตทหาร & กางบาเรียป้องกันเมือง!)
+  let devalayaRec = null;
+  const devalayaPos = new THREE.Vector3(-28, baseY + 0.8, -32);
+  {
+    const dev = new THREE.Group();
+    const lx = -28, lz = 30; // world z = -62 + 30 = -32
+    const wx = lx, wz = complexZ + lz;
+    dev.position.set(lx, 0, lz);
+    root.add(dev);
+    const ownCol = [];
+    const floorY = 0.8;
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(14, floorY, 14), mats.whiteWall);
+    base.position.y = floorY / 2;
+    dev.add(base);
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(14.4, 0.25, 14.4), mats.gold);
+    trim.position.y = floorY - 0.1;
+    dev.add(trim);
+
+    buildEnterableHallWalls(dev, 12, 6.5, 12, floorY, mats, ownCol, wx, wz);
+
+    // Prayer red carpet from entrance to altar
+    const pCarpet = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.06, 9.2), mats.carpet);
+    pCarpet.position.set(0, floorY + 0.04, 1.0);
+    dev.add(pCarpet);
+
+    // 3-tier golden-crimson lotus altar
+    const altar = new THREE.Group();
+    altar.position.set(0, floorY, -3.0);
+    const a1 = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.55, 2.8), mats.gold);
+    a1.position.y = 0.275;
+    altar.add(a1);
+    const a2 = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.55, 2.2), mats.crimson);
+    a2.position.y = 0.825;
+    altar.add(a2);
+    const a3 = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.4, 0.45, 12), mats.gold);
+    a3.position.y = 1.32;
+    altar.add(a3);
+
+    // Sculpted Golden Deity Statue (4-armed Thai deity + Chada crown + glowing halo!)
+    const deity = new THREE.Group();
+    deity.position.set(0, 1.55, 0);
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 1.45, 10), mats.gold);
+    torso.position.y = 0.9;
+    deity.add(torso);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 12), mats.gold);
+    head.position.y = 1.98;
+    deity.add(head);
+    const chada = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.05, 8), mats.gold);
+    chada.position.y = 2.75;
+    deity.add(chada);
+    [-1, 1].forEach((side) => {
+      const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 1.15, 6), mats.gold);
+      upperArm.position.set(side * 0.72, 1.35, 0.05);
+      upperArm.rotation.z = side * -0.55;
+      deity.add(upperArm);
+      const divineArm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 1.2, 6), mats.gold);
+      divineArm.position.set(side * 0.88, 1.75, -0.05);
+      divineArm.rotation.z = side * -1.15;
+      deity.add(divineArm);
+    });
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(1.35, 0.08, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffe47a, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending })
+    );
+    halo.position.set(0, 2.05, -0.45);
+    deity.add(halo);
+    altar.add(deity);
+    dev.add(altar);
+
+    // Incense burner, twin golden candle stands & offering trays
+    const burner = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.32, 0.65, 10), mats.gold);
+    burner.position.set(0, floorY + 0.325, -0.8);
+    dev.add(burner);
+    [-0.12, 0, 0.12].forEach((ox) => {
+      const ember = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 6), new THREE.MeshBasicMaterial({ color: 0xff6a22 }));
+      ember.position.set(ox, floorY + 0.98, -0.8);
+      dev.add(ember);
+    });
+    [-2.8, 2.8].forEach((cx) => {
+      const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.22, 1.65, 8), mats.gold);
+      stand.position.set(cx, floorY + 0.825, -1.6);
+      dev.add(stand);
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.3, 6), new THREE.MeshBasicMaterial({ color: 0xffdf7a }));
+      flame.position.set(cx, floorY + 1.82, -1.6);
+      dev.add(flame);
+      const baisri = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.95, 8), mats.gold);
+      baisri.position.set(cx * 0.72, floorY + 0.48, 1.6);
+      dev.add(baisri);
+    });
+
+    dev.add(buildPyatthatRoof(14.5, 14.5, 5, floorY + 6.5, mats, true));
+    devalayaRec = registerBuilding('หอเทวาลัย (เทวรูปศักดิ์สิทธิ์)', dev, new THREE.Vector3(wx, baseY + 5, wz), 9, 260, ownCol);
+  }
+
+  // 8. Sacred City Barrier Dome (บาเรียศักดิ์สิทธิ์ครอบเมืองทั้งเมือง — starts hidden!)
+  const cityBarrierMesh = new THREE.Group();
+  cityBarrierMesh.position.set(0, baseY - 2, -62);
+  const barrierShell = new THREE.Mesh(
+    new THREE.SphereGeometry(62, 32, 18, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    new THREE.MeshStandardMaterial({
+      color: 0x5ce8ff,
+      emissive: new THREE.Color(0x22a8ff),
+      emissiveIntensity: 0.75,
+      transparent: true,
+      opacity: 0.18,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  cityBarrierMesh.add(barrierShell);
+  const barrierGrid = new THREE.Mesh(
+    new THREE.SphereGeometry(62.2, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    new THREE.MeshBasicMaterial({
+      color: 0xffe066,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+    })
+  );
+  cityBarrierMesh.add(barrierGrid);
+  cityBarrierMesh.visible = false;
+  scene.add(cityBarrierMesh);
+
   function restoreFullCity() {
     destructibles.forEach((b) => {
       b.destroyed = false;
@@ -684,6 +898,7 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
     }
     if (!leftPavRec?.destroyed && Math.abs(x + 30) < 9.2 && z < -45 && z > -63) return baseY + 0.8;
     if (!rightPavRec?.destroyed && Math.abs(x - 30) < 9.2 && z < -45 && z > -63) return baseY + 0.8;
+    if (!devalayaRec?.destroyed && Math.abs(x + 28) < 7.2 && z < -25 && z > -39) return baseY + 0.8;
     // Walkable battlement wall tops (front, west, east, back)
     if (Math.abs(x) <= 52 && z >= -15.8 && z <= -12.2) return baseY + wallH;
     if (x >= -52.8 && x <= -49.2 && z >= -113 && z <= -12) return baseY + wallH;
@@ -710,6 +925,9 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
     hkRec,
     leftPavRec,
     rightPavRec,
+    devalayaRec,
+    devalayaPos,
+    cityBarrierMesh,
     coverSpots,
     restoreFullCity,
     getStructureFloorY,

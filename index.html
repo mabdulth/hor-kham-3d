@@ -6,7 +6,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>มหาศึกหอคำเพลิงพระนาง — 3D Full HD Battle Simulator</title>
-  <link rel="stylesheet" href="style.css?v=6" />
+  <link rel="stylesheet" href="style.css?v=7" />
   <script type="importmap">
     {
       "imports": {
@@ -37,6 +37,8 @@
       </div>
 
       <div class="hud-group">
+        <button id="hud-btn-cam" class="hud-btn">🎥 3rd</button>
+        <button id="hud-btn-pray" class="hud-btn">🙏 ขอพร</button>
         <button id="hud-btn-restore" class="hud-btn">✨ ฟื้นฟูเมือง</button>
         <button id="hud-btn-restart" class="hud-btn">🔄 เริ่มใหม่</button>
         <button id="hud-btn-menu" class="hud-btn">⏸️ เมนู</button>
@@ -99,6 +101,8 @@
       <div class="controls-hint">
         <span><b>คลิกซ้าย</b> โจมตี</span>
         <span><b>R</b> ⚡ เติมสายฟ้า</span>
+        <span><b>C</b> 🎥 มุมมอง</span>
+        <span><b>B</b> 🙏 ขอพร/บาเรีย</span>
         <span><b>P</b> ✨ ฟื้นฟูเมือง</span>
         <span><b>V</b> ☀️ สุริยจักร</span>
         <span><b>G + Scroll</b> 👑 บัลลังก์</span>
@@ -164,9 +168,11 @@
       <button id="m-surya" class="m-btn">☀️ V</button>
       <button id="m-throne" class="m-btn">👑 G</button>
       <button id="m-horse" class="m-btn">🐎 X</button>
+      <button id="m-cam" class="m-btn">🎥 C</button>
+      <button id="m-pray" class="m-btn">🙏 B</button>
     </div>
   </div>
 
-  <script type="module" src="main.js?v=6"></script>
+  <script type="module" src="main.js?v=7"></script>
 </body>
 </html>
