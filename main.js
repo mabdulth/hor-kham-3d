@@ -1,17 +1,17 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { GameAudio } from './audio.js?v=7';
-import { buildGrandHorKhamComplex } from './buildings.js?v=7';
-import { EntityManager, createHeadgear } from './entities.js?v=9';
+import { GameAudio } from './audio.js?v=10';
+import { buildGrandHorKhamComplex } from './buildings.js?v=10';
+import { EntityManager, createHeadgear } from './entities.js?v=10';
 import { WildlifeManager } from './wildlife.js';
-import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=7';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=10';
 import { buildHorseMesh } from './mounts.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { VFXManager } from './vfx.js?v=7';
+import { VFXManager } from './vfx.js?v=10';
 import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
 import { loadAllExternalAssets } from './assets_loader.js';
-import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=7';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=10';
 
 // ============================================================================
 // 1. FALLBACK PROCEDURAL TEXTURES
@@ -231,6 +231,10 @@ let playerAvatar = null;
 let tpAvatar = null;
 let isThirdPerson = false;
 let cityBarrierActive = false;
+let flightUnlocked = false;
+let isFlying = false;
+let secretAltarPos = null;
+let secretAltarRing = null;
 const _savedCamPos = new THREE.Vector3();
 let beamChargeState = null;
 let suryaChargeState = null;
@@ -587,6 +591,57 @@ async function initWorld() {
   });
   scene.add(instTrunk, instCanopy1, instCanopy2);
 
+  // Build Secret Forest Celestial Shrine (จุดลับในป่า: แท่นอัญเชิญ 5 มหาเทพ & ปลดล็อกบิน!)
+  {
+    const saX = -64, saZ = 44;
+    const saY = getTerrainHeight(saX, saZ);
+    secretAltarPos = new THREE.Vector3(saX, saY, saZ);
+    const altarGroup = new THREE.Group();
+    altarGroup.position.set(saX, saY, saZ);
+
+    const disc = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.2, 4.8, 0.4, 12),
+      new THREE.MeshStandardMaterial({ color: 0x3b2c5e, roughness: 0.55, metalness: 0.45 })
+    );
+    disc.position.y = 0.2;
+    altarGroup.add(disc);
+
+    const outerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(4.4, 0.16, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffd966, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending })
+    );
+    outerRing.rotation.x = Math.PI / 2;
+    outerRing.position.y = 0.65;
+    altarGroup.add(outerRing);
+    secretAltarRing = outerRing;
+
+    const crystalColors = [0xffa812, 0x38bdf8, 0xa855f7, 0x60a5fa, 0xfde047];
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const cr = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.42, 0),
+        new THREE.MeshBasicMaterial({ color: crystalColors[i] })
+      );
+      cr.position.set(Math.cos(a) * 3.4, 1.8, Math.sin(a) * 3.4);
+      altarGroup.add(cr);
+    }
+
+    const skyPillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.1, 2.2, 75, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffdf7a,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    skyPillar.position.y = 37.5;
+    altarGroup.add(skyPillar);
+    scene.add(altarGroup);
+  }
+
   // Spawn Rigged GLB Characters with Tactical AI Callbacks
   entities = new EntityManager(scene, getWalkableGroundY, audio, vfx, {
     onKill: (enemy) => {
@@ -653,6 +708,16 @@ async function initWorld() {
     onSingerKilled: () => {
       singerAliveForBgm = false;
       if (!mahabharataBgmActive) setYoutubeBgm(null);
+    },
+    onSingerRevived: () => {
+      singerAliveForBgm = true;
+      if (!mahabharataBgmActive && !ytBgmMuted) setYoutubeBgm(SINGER_YT_ID);
+    },
+    onDeityWorldDamage: (pos, radius, bDmg, craterR, craterD, originPos) => {
+      damageBuildingsInRadius(pos, radius, bDmg, false, true, 'divine', originPos);
+      destroyTreesInRadius(pos, radius);
+      createTerrainCrater(pos, craterR, craterD);
+      shakeIntensity = Math.max(shakeIntensity, 1.1);
     },
     onMahabharataSpawn: () => {
       mahabharataBgmActive = true;
@@ -777,6 +842,21 @@ function toggleThirdPerson() {
 
 function prayAtDevalaya() {
   if (!entities || !palace) return;
+
+  // Check Secret Forest Celestial Shrine FIRST (summon 5 supreme deities & unlock divine flight!)
+  if (secretAltarPos && camera.position.distanceTo(secretAltarPos) <= 10.5) {
+    const summoned = entities.summonFiveDeities(secretAltarPos);
+    flightUnlocked = true;
+    isFlying = true;
+    audio.playSuryaCharge(1.2);
+    audio.playLightning(0.8);
+    flashScreen('rgba(255, 224, 120, 0.55)', 0.55);
+    showToast(summoned
+      ? '✨🌌 อัญเชิญ 5 มหาเทพ (สุริยเทพ อินทรเทพ มหาเทพ นารายัน พรหม) สำเร็จ! คุณได้รับพรลอยตัว/บินได้แล้ว! (มองขึ้น+เดินหน้า หรือ Space ขึ้น / Ctrl ลง)'
+      : '☁️ เปิดโหมดลอยตัว/บินแล้ว! (มองขึ้น+เดินหน้า หรือกด Space ขึ้น / Ctrl ลง)');
+    return;
+  }
+
   const dPos = palace.devalayaPos;
   const dist = dPos ? camera.position.distanceTo(dPos) : 999;
   if (dist <= 11.5) {
@@ -787,15 +867,15 @@ function prayAtDevalaya() {
     flashScreen('rgba(110, 240, 255, 0.45)', 0.5);
     audio.playLightning(0.4);
     showToast(cityBarrierActive
-      ? '🙏✨ ขอพรเทวรูปสำเร็จ! ชุบชีวิตทหารทั้งหมด & กางบาเรียศักดิ์สิทธิ์ป้องกันเมือง 100%!'
-      : '🙏 ชุบชีวิตทหารทั้งหมด & ยกเลิกบาเรียป้องกันเมืองแล้ว');
+      ? '🙏✨ ขอพรเทวรูปสำเร็จ! ชุบชีวิตทหาร ชาวบ้าน และฝ่ายในทุกคนบนโลก & กางบาเรียศักดิ์สิทธิ์ป้องกันเมือง 100%!'
+      : '🙏 ชุบชีวิตทหาร ชาวบ้าน และฝ่ายในทุกคนบนโลก & ยกเลิกบาเรียป้องกันเมืองแล้ว');
   } else if (cityBarrierActive) {
     cityBarrierActive = false;
     if (palace.cityBarrierMesh) palace.cityBarrierMesh.visible = false;
     entities.setCityBarrier(false);
     showToast('🛡️ ยกเลิกบาเรียป้องกันเมืองแล้ว');
   } else {
-    showToast('🏛️ เดินเข้าไปในหอเทวาลัย (ซ้ายหน้าลานวัง) เพื่อขอพรชุบชีวิตทหารและกางบาเรีย!');
+    showToast('🏛️ เข้าหอเทวาลัย (ซ้ายหน้าลานวัง) เพื่อชุบชีวิตทุกคน & กางบาเรีย — หรือค้นหาจุดลับในป่าตะวันตก!');
   }
 }
 
@@ -1414,7 +1494,14 @@ const bindMobileBtn = (id, fn) => {
   el.addEventListener('click', (e) => { e.stopPropagation(); audio.init(); fn(); });
 };
 bindMobileBtn('m-fire', () => performPrimaryAttack());
-bindMobileBtn('m-jump', () => { if (isGrounded) { velocityY = isRidingHorse ? 9.2 : 7.8; isGrounded = false; } });
+bindMobileBtn('m-jump', () => {
+  if (isFlying) {
+    camera.position.y = Math.min(95, camera.position.y + 4.5);
+  } else if (isGrounded) {
+    velocityY = isRidingHorse ? 9.2 : 7.8;
+    isGrounded = false;
+  }
+});
 bindMobileBtn('m-infuse', () => toggleWeaponInfusion());
 bindMobileBtn('m-blast', () => castDestructionBlast());
 bindMobileBtn('m-surya', () => castSuryaChakra());
@@ -1666,8 +1753,9 @@ function animate() {
       isRidingHorse = false;
       showToast('🌊 ลงจากม้าเพื่อว่ายน้ำข้ามแม่น้ำคูเมือง!');
     }
+    if (isFlying && isRidingHorse) isRidingHorse = false;
     const isSprinting = ((keys['ShiftLeft'] || keys['ShiftRight']) || mobileSprint) && isMoving && !inWater;
-    const speed = inWater ? 3.2 : (isRidingHorse ? (isSprinting ? 24.0 : 15.0) : (isSprinting ? 16.5 : 8.5));
+    const speed = isFlying ? (isSprinting ? 28.0 : 16.0) : (inWater ? 3.2 : (isRidingHorse ? (isSprinting ? 24.0 : 15.0) : (isSprinting ? 16.5 : 8.5)));
     const eyeHeight = isRidingHorse ? 2.95 : 1.82;
 
     // Realistic dynamic FOV kick (wider base FOV 80°!)
@@ -1677,49 +1765,68 @@ function animate() {
       camera.updateProjectionMatrix();
     }
 
-    camera.getWorldDirection(forwardVec); forwardVec.y = 0; forwardVec.normalize();
-    rightVec.crossVectors(forwardVec, camera.up).normalize();
-    moveVec.set(0, 0, 0).addScaledVector(forwardVec, moveF).addScaledVector(rightVec, moveR);
-    if (moveVec.lengthSq() > 0) moveVec.normalize().multiplyScalar(speed * dt);
-
-    const nx = THREE.MathUtils.clamp(camera.position.x + moveVec.x, -140, 140);
-    const nz = THREE.MathUtils.clamp(camera.position.z + moveVec.z, -140, 140);
-    if (!hitsWall(nx, camera.position.z, camera.position.y)) camera.position.x = nx;
-    if (!hitsWall(camera.position.x, nz, camera.position.y)) camera.position.z = nz;
-
-    if (inWater) {
-      bobTimer += dt * (isMoving ? 6.5 : 2.5);
-      const swimY = ayutthaya.waterLevel + 0.55 + Math.sin(bobTimer) * 0.08;
-      camera.position.y = THREE.MathUtils.lerp(camera.position.y, swimY, dt * 6);
+    if (isFlying) {
+      // Full 3D flight along look direction + Space up / Ctrl or Z down!
+      camera.getWorldDirection(forwardVec); forwardVec.normalize();
+      rightVec.crossVectors(forwardVec, camera.up).normalize();
+      moveVec.set(0, 0, 0).addScaledVector(forwardVec, moveF).addScaledVector(rightVec, moveR);
+      if (moveVec.lengthSq() > 0) moveVec.normalize().multiplyScalar(speed * dt);
+      const nx = THREE.MathUtils.clamp(camera.position.x + moveVec.x, -145, 145);
+      const nz = THREE.MathUtils.clamp(camera.position.z + moveVec.z, -145, 145);
+      camera.position.x = nx;
+      camera.position.z = nz;
+      camera.position.y += moveVec.y;
+      if (keys['Space']) camera.position.y += 14 * dt;
+      if (keys['ControlLeft'] || keys['KeyZ']) camera.position.y -= 14 * dt;
+      const minFlyY = getWalkableGroundY(camera.position.x, camera.position.z) + 1.82;
+      camera.position.y = THREE.MathUtils.clamp(camera.position.y, minFlyY, 95);
       velocityY = 0;
-      isGrounded = true;
-      if (isMoving && Math.random() < 0.12) {
-        vfx.spawnSparks(new THREE.Vector3(camera.position.x, ayutthaya.waterLevel + 0.1, camera.position.z), 2, 3, 0xbfe9ff);
-      }
+      isGrounded = false;
     } else {
-      if (keys['Space'] && isGrounded) { velocityY = isRidingHorse ? 9.2 : 7.8; isGrounded = false; }
-      velocityY -= 19 * dt;
-      camera.position.y += velocityY * dt;
+      camera.getWorldDirection(forwardVec); forwardVec.y = 0; forwardVec.normalize();
+      rightVec.crossVectors(forwardVec, camera.up).normalize();
+      moveVec.set(0, 0, 0).addScaledVector(forwardVec, moveF).addScaledVector(rightVec, moveR);
+      if (moveVec.lengthSq() > 0) moveVec.normalize().multiplyScalar(speed * dt);
 
-      const gY = getWalkableGroundY(camera.position.x, camera.position.z);
-      if (camera.position.y <= gY + eyeHeight) {
-        if (!isGrounded && velocityY < -4) landingDip = 0.28;
-        camera.position.y = gY + eyeHeight; velocityY = 0; isGrounded = true;
-        if (isMoving) {
-          bobTimer += dt * (isRidingHorse ? 14 : (isSprinting ? 13 : 9.5));
-          const bobY = Math.sin(bobTimer) * (isRidingHorse ? 0.11 : 0.08);
-          const bobX = Math.cos(bobTimer * 0.5) * 0.04;
-          camera.position.y += bobY * 0.35 - landingDip;
-          weaponHolder.position.y = THREE.MathUtils.lerp(weaponHolder.position.y, bobY * 0.18, dt * 10);
-          weaponHolder.position.x = THREE.MathUtils.lerp(weaponHolder.position.x, bobX * 0.25, dt * 10);
-          const step = Math.floor(bobTimer / Math.PI);
-          if (step !== lastStep) { lastStep = step; audio.playFootstep(); }
-        } else {
-          weaponHolder.position.y = THREE.MathUtils.lerp(weaponHolder.position.y, 0, dt * 8);
-          weaponHolder.position.x = THREE.MathUtils.lerp(weaponHolder.position.x, 0, dt * 8);
+      const nx = THREE.MathUtils.clamp(camera.position.x + moveVec.x, -140, 140);
+      const nz = THREE.MathUtils.clamp(camera.position.z + moveVec.z, -140, 140);
+      if (!hitsWall(nx, camera.position.z, camera.position.y)) camera.position.x = nx;
+      if (!hitsWall(camera.position.x, nz, camera.position.y)) camera.position.z = nz;
+
+      if (inWater) {
+        bobTimer += dt * (isMoving ? 6.5 : 2.5);
+        const swimY = ayutthaya.waterLevel + 0.55 + Math.sin(bobTimer) * 0.08;
+        camera.position.y = THREE.MathUtils.lerp(camera.position.y, swimY, dt * 6);
+        velocityY = 0;
+        isGrounded = true;
+        if (isMoving && Math.random() < 0.12) {
+          vfx.spawnSparks(new THREE.Vector3(camera.position.x, ayutthaya.waterLevel + 0.1, camera.position.z), 2, 3, 0xbfe9ff);
         }
+      } else {
+        if (keys['Space'] && isGrounded) { velocityY = isRidingHorse ? 9.2 : 7.8; isGrounded = false; }
+        velocityY -= 19 * dt;
+        camera.position.y += velocityY * dt;
+
+        const gY = getWalkableGroundY(camera.position.x, camera.position.z);
+        if (camera.position.y <= gY + eyeHeight) {
+          if (!isGrounded && velocityY < -4) landingDip = 0.28;
+          camera.position.y = gY + eyeHeight; velocityY = 0; isGrounded = true;
+          if (isMoving) {
+            bobTimer += dt * (isRidingHorse ? 14 : (isSprinting ? 13 : 9.5));
+            const bobY = Math.sin(bobTimer) * (isRidingHorse ? 0.11 : 0.08);
+            const bobX = Math.cos(bobTimer * 0.5) * 0.04;
+            camera.position.y += bobY * 0.35 - landingDip;
+            weaponHolder.position.y = THREE.MathUtils.lerp(weaponHolder.position.y, bobY * 0.18, dt * 10);
+            weaponHolder.position.x = THREE.MathUtils.lerp(weaponHolder.position.x, bobX * 0.25, dt * 10);
+            const step = Math.floor(bobTimer / Math.PI);
+            if (step !== lastStep) { lastStep = step; audio.playFootstep(); }
+          } else {
+            weaponHolder.position.y = THREE.MathUtils.lerp(weaponHolder.position.y, 0, dt * 8);
+            weaponHolder.position.x = THREE.MathUtils.lerp(weaponHolder.position.x, 0, dt * 8);
+          }
+        }
+        landingDip = THREE.MathUtils.lerp(landingDip, 0, dt * 8);
       }
-      landingDip = THREE.MathUtils.lerp(landingDip, 0, dt * 8);
     }
 
     const gY = getWalkableGroundY(camera.position.x, camera.position.z);
@@ -1745,7 +1852,11 @@ function animate() {
     const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
     compassDir.textContent = dirs[Math.round((((Math.atan2(look.x, -look.z) * 180) / Math.PI) + 360) % 360 / 45) % 8];
 
-    if (inWater) {
+    if (isFlying && camera.position.y > gY + 6) {
+      locationLabel.textContent = '☁️ กำลังลอยตัวเหนือสมรภูมิหอคำ';
+    } else if (secretAltarPos && camera.position.distanceTo(secretAltarPos) < 12) {
+      locationLabel.textContent = '✨ จุดลับในป่า: แท่นอัญเชิญมหาเทพ (กด B อัญเชิญ 5 เทพ & บินได้!)';
+    } else if (inWater) {
       locationLabel.textContent = '🌊 กำลังว่ายน้ำข้ามแม่น้ำคูเมือง';
     } else if (palace?.devalayaPos && camera.position.distanceTo(palace.devalayaPos) < 8.5) {
       locationLabel.textContent = '🏛️ หอเทวาลัยศักดิ์สิทธิ์ (กด B ขอพร/บาเรีย)';
@@ -1768,6 +1879,9 @@ function animate() {
 
   if (palace?.cityBarrierMesh?.visible) {
     palace.cityBarrierMesh.rotation.y += dt * 0.12;
+  }
+  if (secretAltarRing) {
+    secretAltarRing.rotation.z += dt * 1.2;
   }
 
   if (shakeIntensity > 0.01) {

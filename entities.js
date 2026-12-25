@@ -114,6 +114,7 @@ export class EntityManager {
     this.fireHazards = [];
     this.breachChargeAnnounced = false;
     this.cityBarrierActive = false;
+    this.deitiesSummoned = false;
   }
 
   _isInsideCity(pos) {
@@ -125,7 +126,9 @@ export class EntityManager {
   }
 
   reviveAllAllies() {
+    // 1. Revive ALL allies (soldiers, wizards, gunners, wall defenders, deities)
     this.allies.forEach((a, idx) => {
+      if (a.isDeity) { a.alive = true; a.hp = 999999; return; }
       a.alive = true;
       a.hp = a.hasShield ? 165 : 115;
       a.deathTime = 0;
@@ -139,8 +142,86 @@ export class EntityManager {
         a.group.position.set(ax, this.getGroundY(ax, az), az);
       }
     });
+
+    // 2. Revive ALL riverside villagers (ชาวบ้านริมน้ำ)
+    this.villagers.forEach((v) => {
+      v.alive = true;
+      v.hp = 50;
+      v.deathTime = 0;
+      v.group.rotation.x = 0;
+      v.group.rotation.z = 0;
+      if (v.model) { v.model.rotation.x = 0; v.model.rotation.z = 0; }
+      v.slashState = 0;
+      if (v.homePos) v.group.position.copy(v.homePos);
+      this._setAnim(v, 'Idle');
+    });
+
+    // 3. Revive ALL non-combatants on Earth (สตรีฝ่ายใน, เจ้านาง, พระนางเจ้า & นางขับเสภา — NEVER hostile enemies!)
+    let singerRevived = false;
+    this.enemies.forEach((e) => {
+      if (!e.isNonCombatant) return;
+      if (e.type === 'singer' && !e.alive) singerRevived = true;
+      e.alive = true;
+      e.hp = e.isQueen ? 9999 : 60;
+      e.deathTime = 0;
+      e.group.rotation.x = 0;
+      e.group.rotation.z = 0;
+      if (e.model) { e.model.rotation.x = 0; e.model.rotation.z = 0; }
+      if (e.homePos) e.group.position.copy(e.homePos);
+    });
+    if (singerRevived && this.cb.onSingerRevived) this.cb.onSingerRevived();
+
     if (this.throneSeized) this._assignWallGarrison();
     this._notifyAllyCount();
+  }
+
+  // Summon the 5 Immortal Supreme Deities from the Secret Forest Altar!
+  summonFiveDeities(originPos) {
+    if (this.deitiesSummoned) return false;
+    this.deitiesSummoned = true;
+
+    const specs = [
+      { key: 'surya', label: '☀️ สุริยเทพ (Surya — พลังสุริยะนิวเคลียร์)', tintColor: 0xffa812, haloColor: 0xffe066, weapon: 'staff', ox: -7, oz: -4 },
+      { key: 'indra', label: '⚡ อินทรเทพ (Indra — พายุสายฟ้าวชิระ)', tintColor: 0x38bdf8, haloColor: 0x7df3ff, weapon: 'bow', ox: -3.5, oz: -6 },
+      { key: 'shiva', label: '🔱 มหาเทพ (Shiva — ทะเลเพลิงและอุกาบาต)', tintColor: 0x7c3aed, haloColor: 0xc084fc, weapon: 'spear', ox: 0, oz: -7 },
+      { key: 'vishnu', label: '🌀 นารายัน (Vishnu — ลำแสงสุทรรศน์ล้างโลก)', tintColor: 0x2563eb, haloColor: 0x60a5fa, weapon: 'staff', ox: 3.5, oz: -6 },
+      { key: 'brahma', label: '🪷 พรหม (Brahma — พรหมมาสทำลายจักรวาล)', tintColor: 0xf59e0b, haloColor: 0xfde047, weapon: 'staff', ox: 7, oz: -4 },
+    ];
+
+    specs.forEach((sp, idx) => {
+      const m = this._createRiggedCharacter({
+        tintColor: sp.tintColor, tintStrength: 0.72, hat: 'crown', weapon: sp.weapon, scale: 1.65,
+        label: sp.label, labelBg: 'rgba(32,12,64,0.92)', labelColor: '#fff2a8',
+      });
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.68, 0.08, 8, 24),
+        new THREE.MeshBasicMaterial({ color: sp.haloColor, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending })
+      );
+      halo.position.set(0, 2.35, -0.38);
+      m.group.add(halo);
+      const dx = originPos.x + sp.ox;
+      const dz = originPos.z + sp.oz;
+      m.group.position.set(dx, this.getGroundY(dx, dz) + 1.0, dz);
+      this.scene.add(m.group);
+
+      this.allies.push({
+        role: 'deity',
+        isDeity: true,
+        deityKey: sp.key,
+        deityIdx: idx,
+        label: sp.label,
+        ...m,
+        hp: 999999,
+        alive: true,
+        deathTime: 0,
+        offset: [sp.ox * 0.9, -4 + sp.oz * 0.4],
+        speed: 9.8,
+        cooldown: 1.2 + idx * 0.55,
+      });
+    });
+
+    this._notifyAllyCount();
+    return true;
   }
 
   _isCityBreached() {
@@ -231,7 +312,7 @@ export class EntityManager {
   _assignWallGarrison() {
     const wallY = 0.8 + (this.palaceData?.wallH || 6.2);
     const rangedAllies = this.allies.filter(
-      (a) => a.alive && (a.role === 'gunner' || a.role === 'wizard') && !a.isThroneGuard && !a.isRoyalBodyguard && a.type !== 'cannon_crew'
+      (a) => a.alive && !a.isDeity && (a.role === 'gunner' || a.role === 'wizard') && !a.isThroneGuard && !a.isRoyalBodyguard && a.type !== 'cannon_crew'
     );
     const leftCount = Math.ceil(rangedAllies.length / 2);
     rangedAllies.forEach((a, i) => {
@@ -1188,6 +1269,9 @@ export class EntityManager {
     if (enemy.isBoss && source === 'ally') {
       // Allies barely scratch bosses — takes the entire army focusing non-stop!
       finalDmg = Math.max(1, Math.round(amount * 0.012));
+    } else if (enemy.isBoss && source === 'deity') {
+      // Allied Supreme Deities deal dramatic divine damage (capped so gods-vs-Mahabharata battle lasts multiple volleys!)
+      finalDmg = Math.min(amount, 1500);
     } else if (enemy.isBoss) {
       if (damageType === 'normal') {
         finalDmg = Math.max(1, Math.round(amount * 0.05));
@@ -1241,7 +1325,7 @@ export class EntityManager {
   }
 
   damageAlly(ally, amount) {
-    if (!ally.alive) return;
+    if (!ally.alive || ally.isDeity) return;
     let finalDmg = amount;
     if (ally.hasShield && amount < 9999) {
       finalDmg = amount * 0.55;
@@ -2060,12 +2144,102 @@ export class EntityManager {
       }
     });
 
-    // 4. MORTAL ALLIES UPDATE
+    // 4. MORTAL ALLIES & IMMORTAL SUPREME DEITIES UPDATE
     this.allies.forEach((a) => {
       if (!a.alive) return;
-      if (a.group.position.distanceTo(playerPos) < 85 && a.mixer) a.mixer.update(dt);
+      if (a.group.position.distanceTo(playerPos) < 110 && a.mixer) a.mixer.update(dt);
       this._updateMeleeSlash(a, dt);
       a.cooldown = Math.max(0, a.cooldown - dt);
+
+      // 5 Allied Supreme Deities (Hovering, Immortal, World-Destroying Powers!)
+      if (a.isDeity) {
+        const hoverOff = 1.0 + Math.sin(performance.now() * 0.003 + (a.deityIdx || 0) * 1.4) * 0.35;
+        let target = null;
+        let bestDist = 160;
+        for (let i = 0; i < this.enemies.length; i++) {
+          const e = this.enemies[i];
+          if (!e.alive || e.isNonCombatant) continue;
+          const d = a.group.position.distanceTo(e.group.position);
+          const prio = e.isMahabharata ? d * 0.35 : d;
+          if (prio < bestDist) { bestDist = prio; target = e; }
+        }
+
+        if (target) {
+          const tPos = target.group.position;
+          const realD = a.group.position.distanceTo(tPos);
+          const dx = tPos.x - a.group.position.x, dz = tPos.z - a.group.position.z;
+          a.group.rotation.y = Math.atan2(dx, dz);
+          if (realD > 28) {
+            this._setAnim(a, 'Run');
+            const step = a.speed * dt;
+            const l = Math.hypot(dx, dz) || 1;
+            a.group.position.x += (dx / l) * step;
+            a.group.position.z += (dz / l) * step;
+          } else {
+            this._setAnim(a, 'Idle');
+          }
+          a.group.position.y = this.getGroundY(a.group.position.x, a.group.position.z) + hoverOff;
+
+          if (a.cooldown <= 0 && realD < 130) {
+            a.cooldown = 3.6 + Math.random() * 1.4;
+            const hitPt = tPos.clone();
+            const origin = a.group.position.clone().add(new THREE.Vector3(0, 2.5, 0));
+            const dmgRadius = 28;
+            let bDmg = 900, crR = 14, crD = 3.0;
+
+            if (a.deityKey === 'surya') {
+              this.vfx.spawnNuclearExplosion(hitPt);
+              this.audio.playNuclearBoom?.();
+              bDmg = 1800; crR = 18; crD = 4.2;
+            } else if (a.deityKey === 'indra') {
+              this.vfx.spawnIndraLightningSpread(hitPt);
+              this.vfx.spawnCityWideShaktiLightning(origin, hitPt);
+              this.audio.playLightning(1.0);
+              this.applyShockBurnInRadius(hitPt, 26, 4.8);
+              bDmg = 1100; crR = 12; crD = 2.6;
+            } else if (a.deityKey === 'shiva') {
+              this.vfx.spawnSeaOfFire(hitPt, 28);
+              const startM = hitPt.clone().add(new THREE.Vector3(-24, 90, 20));
+              this.vfx.spawnMeteor(startM, hitPt, 4.5, 72, (pt) => this.vfx.spawnExplosion(pt, 20, true));
+              this.audio.playExplosion(true);
+              bDmg = 1600; crR = 16; crD = 3.6;
+            } else if (a.deityKey === 'vishnu') {
+              const dir = hitPt.clone().sub(origin).normalize();
+              this.vfx.spawnMegaBeamVFX(origin, dir, Math.min(130, realD + 18), 0.9);
+              this.vfx.spawnExplosion(hitPt, 20, true);
+              this.audio.playMegaBeamRoar?.(1.0);
+              bDmg = 1400; crR = 14; crD = 3.2;
+            } else {
+              // Brahma
+              this.vfx.spawnExplosion(hitPt, 32, true);
+              this.audio.playExplosion(true);
+              bDmg = 1900; crR = 18; crD = 4.0;
+            }
+
+            this.enemies.forEach((en) => {
+              if (en.alive && !en.isNonCombatant && en.group.position.distanceTo(hitPt) <= dmgRadius) {
+                this.damageEnemy(en, a.deityKey === 'shiva' || a.deityKey === 'brahma' ? 1500 : 1350, true, 'divine', 'deity');
+              }
+            });
+            if (this.cb.onDeityWorldDamage) this.cb.onDeityWorldDamage(hitPt, dmgRadius * 0.8, bDmg, crR, crD, origin);
+          }
+        } else {
+          const gx = playerPos.x + a.offset[0], gz = playerPos.z + a.offset[1];
+          const dx = gx - a.group.position.x, dz = gz - a.group.position.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 4.0) {
+            this._setAnim(a, 'Run');
+            a.group.rotation.y = Math.atan2(dx, dz);
+            const l = d || 1;
+            a.group.position.x += (dx / l) * Math.min(d, a.speed * dt);
+            a.group.position.z += (dz / l) * Math.min(d, a.speed * dt);
+          } else {
+            this._setAnim(a, 'Idle');
+          }
+          a.group.position.y = this.getGroundY(a.group.position.x, a.group.position.z) + hoverOff;
+        }
+        return;
+      }
 
       // Battlement Wall Defenders (including ranged allies stationed after Throne Mode!)
       if (a.isDefendingWall) {
