@@ -1239,6 +1239,126 @@ export class EntityManager {
     });
   }
 
+  // On-Demand Custom Enemy Wave Spawner (Tiers 1–6 + Hell Wave) to test army & city defenses!
+  spawnEnemyWaveByTier(tier) {
+    const t = String(tier);
+    const toast = (msg) => { if (this.cb.showToast) this.cb.showToast(msg); };
+    const placeInvader = (rec, x, z, hp, extra = {}) => {
+      rec.group.position.set(x, this.getGroundY(x, z), z);
+      rec.group.rotation.y = Math.PI;
+      this.scene.add(rec.group);
+      this.enemies.push({
+        isInvader: true, ...rec, hp, maxHp: hp, alive: true, deathTime: 0,
+        speed: extra.speed || 5.4, attackRange: extra.attackRange || 2.5,
+        attackCooldown: 0.6 + Math.random() * 0.6, slashState: 0, ...extra,
+      });
+    };
+
+    if (t === '1') {
+      this.audio.playVoice?.('armor_charge', 6000);
+      [[-12, 30], [-6, 32], [6, 32], [12, 30]].forEach(([x, z]) => {
+        const m = this._createRiggedCharacter({ tintColor: 0x5c2018, tintStrength: 0.72, hat: 'headband', weapon: 'sword', label: '⚔️ ทหารราบข้าศึก' });
+        placeInvader(m, x, z, 95, { type: 'invader_sword' });
+      });
+      [[-9, 27], [-3, 28], [3, 28], [9, 27]].forEach(([x, z]) => {
+        const m = this._createRiggedCharacter({ tintColor: 0x3b4d2b, tintStrength: 0.75, hat: 'headband', weapon: 'sword', hasShield: true, shieldColor: 0x455c32, label: '🛡️ พลโล่ข้าศึก' });
+        placeInvader(m, x, z, 135, { type: 'invader_shield', speed: 4.8 });
+      });
+      toast('⚔️ เรียกศัตรูระดับ 1: กองทหารราบและพลโล่ 8 นาย!');
+    } else if (t === '2') {
+      this.audio.playVoice?.('invasion', 6000);
+      [[-14, 38], [-6, 40], [6, 40], [14, 38]].forEach(([hx, hz], idx) => {
+        const horse = buildHorseMesh([0x5c361a, 0x261d19, 0x734b2c, 0x3b2618][idx % 4]);
+        const rider = this._createRiggedCharacter({ tintColor: 0x2f4824, tintStrength: 0.72, hat: 'headband', weapon: 'sword', scale: 0.96, label: '🐎 ทหารม้าข้าศึก' });
+        rider.group.position.set(0, horse.riderOffsetY, -0.1);
+        horse.group.add(rider.group);
+        horse.group.position.set(hx, this.getGroundY(hx, hz), hz);
+        horse.group.rotation.y = Math.PI;
+        this.scene.add(horse.group);
+        this.enemies.push({
+          type: 'cavalry', isInvader: true, group: horse.group, model: horse.group, legs: horse.legs,
+          mixer: rider.mixer, actions: rider.actions, currentAnim: 'Idle',
+          hp: 185, maxHp: 185, alive: true, deathTime: 0, speed: 9.2, attackRange: 3.1,
+          attackCooldown: 0.6, walkPhase: idx, slashState: 0,
+        });
+      });
+      [[-10, 44], [-4, 46], [4, 46], [10, 44]].forEach(([x, z]) => {
+        const m = this._createRiggedCharacter({ tintColor: 0x2d3b2d, tintStrength: 0.72, hat: 'headband', weapon: 'gun', label: '🔫 พลปืนไฟข้าศึก' });
+        placeInvader(m, x, z, 110, { type: 'invader_gunner', attackRange: 30, speed: 5.0 });
+      });
+      toast('🐎🔫 เรียกศัตรูระดับ 2: กองทัพม้าและพลปืนไฟ 8 นาย!');
+    } else if (t === '3') {
+      this.audio.playVoice?.('invasion', 6000);
+      [[-18, 46], [-6, 48], [6, 48], [18, 46]].forEach(([ex, ez], idx) => {
+        const ele = buildWarElephantMesh();
+        const rider = this._createRiggedCharacter({ tintColor: 0x2f4824, tintStrength: 0.72, hat: 'headband', weapon: 'spear', label: `🐘 พลช้างศึก #${idx + 1}` });
+        rider.group.position.set(0, ele.riderOffsetY, -0.15);
+        ele.group.add(rider.group);
+        ele.group.position.set(ex, this.getGroundY(ex, ez), ez);
+        ele.group.rotation.y = Math.PI;
+        this.scene.add(ele.group);
+        this.enemies.push({
+          type: 'war_elephant', isInvader: true, group: ele.group, model: ele.group,
+          legs: ele.legs, trunk: ele.trunk, ears: ele.ears,
+          mixer: rider.mixer, actions: rider.actions, currentAnim: 'Idle',
+          hp: 420, maxHp: 420, alive: true, deathTime: 0, speed: 4.5, attackRange: 4.8,
+          attackCooldown: 0.8, walkPhase: idx, slashState: 0,
+        });
+      });
+      [[-14, 52], [14, 52]].forEach(([cx, cz], idx) => {
+        const cMesh = buildFieldCannonMesh();
+        cMesh.position.set(cx, this.getGroundY(cx, cz), cz);
+        cMesh.rotation.y = Math.PI;
+        this.scene.add(cMesh);
+        const crew = this._createRiggedCharacter({ tintColor: 0x423820, tintStrength: 0.72, hat: 'headband', weapon: 'none', label: `💣 พลปืนใหญ่สนาม` });
+        crew.group.position.set(cx + 1.5, this.getGroundY(cx + 1.5, cz), cz + 1.2);
+        this.scene.add(crew.group);
+        const crewRec = { type: 'invader_cannon_crew', isInvader: true, ...crew, hp: 70, alive: true, speed: 0, attackCooldown: 0 };
+        this.enemies.push(crewRec);
+        this.invaderCannons.push({ mesh: cMesh, muzzleWorldPos: new THREE.Vector3(cx, this.getGroundY(cx, cz) + 1.35, cz - 1.5), crewman: crewRec, reloadTimer: 2.0 + idx, reloadTime: 5.0 });
+      });
+      toast('🐘💣 เรียกศัตรูระดับ 3: กองทัพช้างศึก 4 เชือก & ปืนใหญ่สนาม 2 กระบอก!');
+    } else if (t === '4') {
+      this.audio.playVoice?.('king_challenge', 6000);
+      [[-12, 34], [-4, 34], [4, 34], [12, 34]].forEach(([x, z]) => {
+        const m = this._createRiggedCharacter({ useAsianWarrior: true, tintColor: 0x8a0f0f, weapon: 'sword', scale: 1.18, label: '⚔️ ขุนพลเอเชียทมิฬ' });
+        placeInvader(m, x, z, 380, { type: 'dualsword', speed: 6.4, attackRange: 2.8 });
+      });
+      [[-8, 40], [8, 40]].forEach(([x, z]) => {
+        const m = this._createRiggedCharacter({ tintColor: 0x42185c, tintStrength: 0.75, hat: 'purohit', weapon: 'staff', scale: 1.12, label: '🔮 ปุโรหิตมนต์ดำ' });
+        placeInvader(m, x, z, 220, { type: 'purohit', speed: 4.5, attackRange: 22 });
+      });
+      toast('⚔️🔮 เรียกศัตรูระดับ 4: ขุนพลเอเชียทมิฬ & ปุโรหิตมนต์ดำ 6 นาย!');
+    } else if (t === '5') {
+      this.spawnMahabharataBosses();
+      toast('🏹⚡ เรียกศัตรูระดับ 5: มนุษย์เทพมหาภารตะทั้ง 4 ตน!');
+    } else if (t === '6') {
+      this.deityWrathActive = false;
+      this.wrathRescueSpawned = false;
+      this.wrathVictoryAnnounced = false;
+      this.triggerDivineWrath(new THREE.Vector3(0, 2, -15), 'sin');
+    } else if (t === 'hell') {
+      this.audio.playVoice?.('narok_enter', 6000);
+      const narokModels = this.externalAssets?.models?.narok || {};
+      [[-14, 36], [-8, 34], [-2, 36], [2, 36], [8, 34], [14, 36]].forEach(([x, z], idx) => {
+        const proto = idx % 2 === 0 ? narokModels.skeletonWarrior : narokModels.devilImp;
+        let rec;
+        if (proto) {
+          const g = new THREE.Group();
+          const m = proto.clone(true);
+          g.add(m);
+          g.add(createContactShadowMesh(1.0));
+          rec = { group: g, model: m, mixer: null, actions: {}, currentAnim: 'Idle', lblSprite: null, isImportantNameplate: true };
+        } else {
+          rec = this._createRiggedCharacter({ tintColor: 0x991111, tintStrength: 0.85, hat: 'headband', weapon: 'sword', label: '💀 ปีศาจยมโลก' });
+        }
+        placeInvader(rec, x, z, 320, { type: 'invader_demon', speed: 6.8, attackRange: 2.6 });
+      });
+      toast('💀🔥 เรียกโบนัส: ฝูงปีศาจและโครงกระดูกยมโลก 6 ตนบุกประชิดประตูเมือง!');
+    }
+    this.applyNameplateSettings(this.nameplateMode, this.nameplateScale);
+  }
+
   // Spawn Mahabharata Demigod Bosses (มนุษย์เทพมหาภารตะ) once ALL external invaders are defeated!
   spawnMahabharataBosses() {
     this.audio.playExplosion(true);

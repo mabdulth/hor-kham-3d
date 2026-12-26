@@ -6,7 +6,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>มหาศึกหอคำเพลิงพระนาง — 3D Full HD Battle Simulator</title>
-  <link rel="stylesheet" href="style.css?v=19" />
+  <link rel="stylesheet" href="style.css?v=20" />
   <script type="importmap">
     {
       "imports": {
@@ -42,6 +42,7 @@
         <button id="hud-btn-ship" class="hud-btn">⛵ เรือ</button>
         <button id="hud-btn-cam" class="hud-btn">🎥 3rd</button>
         <button id="hud-btn-pray" class="hud-btn">🙏 ขอพร</button>
+        <button id="hud-btn-spawn" class="hud-btn">⚔️ เรียกศัตรู</button>
         <button id="hud-btn-restore" class="hud-btn">✨ ฟื้นฟูเมือง</button>
         <button id="hud-btn-ui" class="hud-btn">🎛️ UI/ข้อความ</button>
         <button id="hud-btn-restart" class="hud-btn">🔄 เริ่มใหม่</button>
@@ -147,6 +148,7 @@
         <button id="btn-restore-city" class="secondary-btn">✨ ฟื้นฟูเมือง</button>
         <button id="btn-restart-game" class="secondary-btn">🔄 โหลดเกมใหม่</button>
         <button id="btn-ui-settings" class="secondary-btn">🎛️ ตั้งค่าข้อความ/UI</button>
+        <button id="btn-open-spawner" class="secondary-btn">⚔️ เรียกศัตรูทดสอบ</button>
         <button id="btn-mobile-toggle" class="secondary-btn">📱 โหมดมือถือ (Touch)</button>
       </div>
 
@@ -157,6 +159,25 @@
         <div><kbd>G + Scroll เมาส์</kbd> 👑 นั่งบัลลังก์ (ทหารแปรพักตร์ลากเจ้าหลวงมาประหาร + ซูมดูตัวเรา)</div>
         <div><kbd>W A S D</kbd> พังประตูเมืองบุกสู่ท้องพระโรง</div>
         <div><kbd>T / M / H</kbd> เปลี่ยนเวลา / เสียงเพลงไทย / เต็มจอ</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Enemy Wave Spawner Modal (Test City & Army Defenses by Tier!) -->
+  <div id="enemy-spawner-panel" class="hidden">
+    <div class="ui-settings-card" style="width:min(480px,100%);">
+      <div class="ui-settings-header">
+        <h3>⚔️ เรียกศัตรูทดสอบกองทัพ &amp; กำแพงเมือง</h3>
+        <button id="spawner-close" class="hud-btn">✕ ปิด</button>
+      </div>
+      <div style="display:grid;gap:8px;">
+        <button class="secondary-btn wave-btn" data-tier="1" style="text-align:left;padding:10px 14px;"><b>ระดับ 1 — ทหารราบ &amp; พลโล่</b> <span style="float:right;color:#86efac;">8 นาย</span></button>
+        <button class="secondary-btn wave-btn" data-tier="2" style="text-align:left;padding:10px 14px;"><b>ระดับ 2 — ทหารม้า &amp; พลปืนไฟ</b> <span style="float:right;color:#fde047;">8 นาย</span></button>
+        <button class="secondary-btn wave-btn" data-tier="3" style="text-align:left;padding:10px 14px;"><b>ระดับ 3 — ช้างศึก &amp; ปืนใหญ่สนาม</b> <span style="float:right;color:#fdba74;">4 ช้าง / 2 ปืน</span></button>
+        <button class="secondary-btn wave-btn" data-tier="4" style="text-align:left;padding:10px 14px;"><b>ระดับ 4 — ขุนพลเอเชียทมิฬ &amp; ปุโรหิตมืด</b> <span style="float:right;color:#f87171;">6 นาย (380 HP)</span></button>
+        <button class="secondary-btn wave-btn" data-tier="5" style="text-align:left;padding:10px 14px;"><b>ระดับ 5 — บอสเทพมหาภารตะ (4 ตน)</b> <span style="float:right;color:#e879f9;">6,000+ HP</span></button>
+        <button class="secondary-btn wave-btn" data-tier="6" style="text-align:left;padding:10px 14px;border-color:#ff7a45;"><b>ระดับ 6 — ทัณฑ์สวรรค์ 5 มหาเทพพิโรธ</b> <span style="float:right;color:#ff9e80;">พหุจักรวาล!</span></button>
+        <button class="secondary-btn wave-btn" data-tier="hell" style="text-align:left;padding:10px 14px;border-color:#dc2626;"><b>โบนัส — ฝูงปีศาจยมโลก (Narok)</b> <span style="float:right;color:#fca5a5;">6 ตน (320 HP)</span></button>
       </div>
     </div>
   </div>
@@ -243,6 +264,7 @@
       <button id="m-pray" class="m-drawer-item">🙏 ขอพร</button>
       <button id="m-cam" class="m-drawer-item">🎥 มุมมอง</button>
       <button id="m-restore" class="m-drawer-item">✨ ฟื้นฟู</button>
+      <button id="m-spawn" class="m-drawer-item">⚔️ เรียกศัตรู</button>
       <button id="m-ui" class="m-drawer-item">🎛️ ข้อความ/UI</button>
     </div>
     <div id="mobile-actions">
@@ -253,6 +275,6 @@
     </div>
   </div>
 
-  <script type="module" src="main.js?v=19"></script>
+  <script type="module" src="main.js?v=20"></script>
 </body>
 </html>

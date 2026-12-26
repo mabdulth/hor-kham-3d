@@ -8,7 +8,11 @@ export class GameAudio {
     this.muted = false;
     this.voiceEnabled = true;
     this.currentVoiceAudio = null;
+    this.currentVoiceSource = null;
     this.currentVoiceKey = null;
+    this.voiceBuffers = {};
+    this.cosmicReverb = null;
+    this.hallReverb = null;
     this.voiceQueue = [];
     this.voiceLastPlayed = {};
     this.windGain = null;
@@ -66,57 +70,165 @@ export class GameAudio {
     this.songGain.gain.value = 0.22;
     this.songGain.connect(this.ctx.destination);
 
+    // Build reusable stereo Convolution Reverb nodes for Gods (cosmic) & Palace Hall (hall)!
+    try {
+      this.cosmicReverb = this.ctx.createConvolver();
+      this.cosmicReverb.buffer = this._createReverbIR(2.8, 2.2);
+      this.hallReverb = this.ctx.createConvolver();
+      this.hallReverb.buffer = this._createReverbIR(1.4, 3.0);
+    } catch {}
+
     this._scheduleNextNote();
+  }
+
+  _createReverbIR(seconds = 2.0, decay = 2.5) {
+    const sr = this.ctx.sampleRate;
+    const len = Math.floor(sr * seconds);
+    const ir = this.ctx.createBuffer(2, len, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+      }
+    }
+    return ir;
+  }
+
+  _getVoiceProfile(key) {
+    // Distinct acoustic character profiles so Gods sound HUGE/booming/echoing, Kings resonant, Queens clear!
+    if (/^(mahabharata|divine_wrath|hell_drag|narok_enter|yama_challenge|summon_deities|surya_chakra|tsunami)$/.test(key)) {
+      return { rate: 0.78, bassGain: 9.0, bassFreq: 165, highGain: 1.5, reverb: 'cosmic', wet: 0.62, dry: 0.78, echo: true };
+    }
+    if (/^(king_challenge|king_surrender|king_defiant|king_spared|throne_seize)$/.test(key)) {
+      return { rate: 0.89, bassGain: 4.5, bassFreq: 220, highGain: 0.5, reverb: 'hall', wet: 0.36, dry: 0.9, echo: false };
+    }
+    if (/^(sacred_rescue|shrine_blessing|heavens_victory|wrath_defeated|narok_escape|monk_chant)$/.test(key)) {
+      return { rate: 0.94, bassGain: 2.0, bassFreq: 200, highGain: 3.0, reverb: 'cosmic', wet: 0.48, dry: 0.85, echo: false };
+    }
+    if (/^(purohit_revive|lightning)$/.test(key)) {
+      return { rate: 0.91, bassGain: 3.2, bassFreq: 185, highGain: 1.0, reverb: 'hall', wet: 0.42, dry: 0.85, echo: true };
+    }
+    if (key === 'queen_coronation') {
+      return { rate: 1.04, bassGain: 0, bassFreq: 250, highGain: 1.5, reverb: 'hall', wet: 0.24, dry: 0.95, echo: false };
+    }
+    return { rate: 1.0, bassGain: 1.0, bassFreq: 190, highGain: 0, reverb: null, wet: 0, dry: 1.0, echo: false };
+  }
+
+  _stopActiveVoice() {
+    this.voiceQueue = [];
+    if (this.currentVoiceSource) {
+      try { this.currentVoiceSource.stop(); } catch {}
+      this.currentVoiceSource = null;
+    }
+    if (this.currentVoiceAudio) {
+      try { this.currentVoiceAudio.pause(); } catch {}
+      this.currentVoiceAudio = null;
+    }
+    this.currentVoiceKey = null;
   }
 
   setMuted(muted) {
     this.muted = muted;
     if (this.windGain) this.windGain.gain.value = muted ? 0 : 0.07;
     if (this.songGain) this.songGain.gain.value = muted ? 0 : 0.22;
-    if (muted) {
-      this.voiceQueue = [];
-      if (this.currentVoiceAudio) {
-        try { this.currentVoiceAudio.pause(); } catch {}
-        this.currentVoiceAudio = null;
-        this.currentVoiceKey = null;
-      }
-    }
+    if (muted) this._stopActiveVoice();
   }
 
   setVoiceEnabled(enabled) {
     this.voiceEnabled = !!enabled;
-    if (!this.voiceEnabled) {
-      this.voiceQueue = [];
-      if (this.currentVoiceAudio) {
-        try { this.currentVoiceAudio.pause(); } catch {}
-        this.currentVoiceAudio = null;
-        this.currentVoiceKey = null;
-      }
-    }
+    if (!this.voiceEnabled) this._stopActiveVoice();
   }
 
-  _playNextQueuedVoice() {
-    if (this.muted || !this.voiceEnabled || this.currentVoiceAudio) return;
+  async _playNextQueuedVoice() {
+    if (this.muted || !this.voiceEnabled || this.currentVoiceKey) return;
     const nextKey = this.voiceQueue.shift();
     if (!nextKey) return;
+    this.currentVoiceKey = nextKey;
+
+    const finish = () => {
+      if (this.currentVoiceKey === nextKey) {
+        this.currentVoiceSource = null;
+        this.currentVoiceAudio = null;
+        this.currentVoiceKey = null;
+        setTimeout(() => this._playNextQueuedVoice(), 260);
+      }
+    };
+
+    // Prefer Web Audio DSP pipeline (booming bass + cosmic/hall reverb + godly echo!)
+    if (this.ctx && this.ctx.state === 'running') {
+      try {
+        if (!this.voiceBuffers[nextKey]) {
+          const resp = await fetch(`./assets/voices/${nextKey}.mp3`);
+          const arr = await resp.arrayBuffer();
+          this.voiceBuffers[nextKey] = await this.ctx.decodeAudioData(arr);
+        }
+        if (this.muted || !this.voiceEnabled) { finish(); return; }
+        const prof = this._getVoiceProfile(nextKey);
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.voiceBuffers[nextKey];
+        src.playbackRate.value = prof.rate;
+
+        const lowShelf = this.ctx.createBiquadFilter();
+        lowShelf.type = 'lowshelf';
+        lowShelf.frequency.value = prof.bassFreq;
+        lowShelf.gain.value = prof.bassGain;
+
+        const highShelf = this.ctx.createBiquadFilter();
+        highShelf.type = 'highshelf';
+        highShelf.frequency.value = 3800;
+        highShelf.gain.value = prof.highGain;
+
+        const master = this.ctx.createGain();
+        master.gain.value = 1.05;
+        master.connect(this.ctx.destination);
+
+        src.connect(lowShelf);
+        lowShelf.connect(highShelf);
+
+        const dryG = this.ctx.createGain();
+        dryG.gain.value = prof.dry;
+        highShelf.connect(dryG);
+        dryG.connect(master);
+
+        if (prof.reverb && (prof.reverb === 'cosmic' ? this.cosmicReverb : this.hallReverb)) {
+          const conv = prof.reverb === 'cosmic' ? this.cosmicReverb : this.hallReverb;
+          const wetG = this.ctx.createGain();
+          wetG.gain.value = prof.wet;
+          highShelf.connect(wetG);
+          wetG.connect(conv);
+          conv.connect(master);
+        }
+        if (prof.echo) {
+          const delay = this.ctx.createDelay(0.5);
+          delay.delayTime.value = 0.21;
+          const fb = this.ctx.createGain();
+          fb.gain.value = 0.34;
+          const echoOut = this.ctx.createGain();
+          echoOut.gain.value = 0.36;
+          highShelf.connect(delay);
+          delay.connect(fb);
+          fb.connect(delay);
+          delay.connect(echoOut);
+          echoOut.connect(master);
+        }
+
+        this.currentVoiceSource = src;
+        src.onended = finish;
+        src.start(0);
+        return;
+      } catch {}
+    }
+
+    // Safe HTMLAudio fallback if AudioContext isn't ready yet
     try {
       const a = new Audio(`./assets/voices/${nextKey}.mp3`);
       a.volume = 0.94;
       this.currentVoiceAudio = a;
-      this.currentVoiceKey = nextKey;
-      const finish = () => {
-        if (this.currentVoiceAudio === a) {
-          this.currentVoiceAudio = null;
-          this.currentVoiceKey = null;
-          setTimeout(() => this._playNextQueuedVoice(), 250);
-        }
-      };
       a.addEventListener('ended', finish);
       a.addEventListener('error', finish);
       a.play().catch(finish);
     } catch {
-      this.currentVoiceAudio = null;
-      this.currentVoiceKey = null;
+      finish();
     }
   }
 
@@ -126,8 +238,7 @@ export class GameAudio {
     if (this.voiceLastPlayed[key] && now - this.voiceLastPlayed[key] < cooldownMs) return;
     if (this.currentVoiceKey === key || this.voiceQueue.includes(key)) return;
     this.voiceLastPlayed[key] = now;
-    if (this.currentVoiceAudio) {
-      // Queue instead of cutting off the currently speaking Thai dialogue!
+    if (this.currentVoiceKey) {
       if (this.voiceQueue.length < 4) this.voiceQueue.push(key);
       return;
     }

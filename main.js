@@ -5,20 +5,20 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { GameAudio } from './audio.js?v=19';
-import { buildGrandHorKhamComplex } from './buildings.js?v=19';
-import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=19';
+import { GameAudio } from './audio.js?v=20';
+import { buildGrandHorKhamComplex } from './buildings.js?v=20';
+import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=20';
 import { WildlifeManager } from './wildlife.js';
-import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=19';
-import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=19';
-import { buildCaribbeanWorld } from './caribbean.js?v=19';
-import { buildNarokDimension } from './narok.js?v=19';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=20';
+import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=20';
+import { buildCaribbeanWorld } from './caribbean.js?v=20';
+import { buildNarokDimension } from './narok.js?v=20';
 import { buildHorseMesh } from './mounts.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { VFXManager } from './vfx.js?v=19';
+import { VFXManager } from './vfx.js?v=20';
 import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
-import { loadAllExternalAssets } from './assets_loader.js?v=19';
-import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=19';
+import { loadAllExternalAssets } from './assets_loader.js?v=20';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=20';
 
 // ============================================================================
 // 1. FALLBACK PROCEDURAL TEXTURES
@@ -1797,6 +1797,26 @@ document.getElementById('btn-king-execute')?.addEventListener('click', (e) => {
   entities?.resolveKingJudgment('execute');
 });
 
+const spawnerPanel = document.getElementById('enemy-spawner-panel');
+const openSpawner = (e) => {
+  e?.stopPropagation();
+  if (controls.isLocked) controls.unlock();
+  spawnerPanel?.classList.remove('hidden');
+};
+const closeSpawner = (e) => { e?.stopPropagation(); spawnerPanel?.classList.add('hidden'); };
+document.getElementById('hud-btn-spawn')?.addEventListener('click', openSpawner);
+document.getElementById('btn-open-spawner')?.addEventListener('click', openSpawner);
+document.getElementById('spawner-close')?.addEventListener('click', closeSpawner);
+spawnerPanel?.addEventListener('click', (e) => { if (e.target === spawnerPanel) closeSpawner(); });
+document.querySelectorAll('.wave-btn').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    audio.init();
+    closeSpawner();
+    entities?.spawnEnemyWaveByTier?.(btn.dataset.tier);
+  });
+});
+
 const uiPanel = document.getElementById('ui-settings-panel');
 const openUiSettings = (e) => { e?.stopPropagation(); applyUiPrefs(); uiPanel?.classList.remove('hidden'); };
 const closeUiSettings = (e) => { e?.stopPropagation(); uiPanel?.classList.add('hidden'); };
@@ -1943,6 +1963,7 @@ bindMobileBtn('m-ship', () => {
   if (res?.boarded) audio.playVoice?.('sail_caribbean', 20000);
 });
 bindMobileBtn('m-restore', () => { mobileDrawer?.classList.add('hidden'); restoreCityNow(); });
+bindMobileBtn('m-spawn', () => { mobileDrawer?.classList.add('hidden'); openSpawner(); });
 bindMobileBtn('m-ui', () => { mobileDrawer?.classList.add('hidden'); openUiSettings(); });
 
 document.getElementById('btn-fullscreen').addEventListener('click', () => {

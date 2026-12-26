@@ -471,8 +471,9 @@ kbd {
   box-shadow: 0 0 42px rgba(255, 195, 75, 0.35), 0 18px 50px rgba(0, 0, 0, 0.72);
 }
 
-/* Customizable UI & Text Settings Panel */
-#ui-settings-panel {
+/* Customizable UI & Text Settings Panel + Enemy Wave Spawner Modal */
+#ui-settings-panel,
+#enemy-spawner-panel {
   position: fixed;
   inset: 0;
   background: rgba(10, 4, 6, 0.68);
