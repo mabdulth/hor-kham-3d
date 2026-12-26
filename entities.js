@@ -226,6 +226,13 @@ export class EntityManager {
     this.breachChargeAnnounced = false;
     this.cityBarrierActive = false;
     this.deitiesSummoned = false;
+    this.deitiesAscendedOnce = false;
+    this.deityWrathActive = false;
+    this.wrathTimer = 0;
+    this.wrathStrikeTimer = 0;
+    this.wrathLaunchTimer = 0;
+    this.hellDragPlayed = false;
+    this.playerSinCount = 0;
     this.heavensAscensionTriggered = false;
     this.nameplateMode = 'important';
     this.nameplateScale = 1.0;
@@ -317,8 +324,72 @@ export class EntityManager {
     this._notifyAllyCount();
   }
 
+  // Trigger DIVINE WRATH APOCALYPSE (2nd prayer after ascension OR harming villagers/city!)
+  triggerDivineWrath(originPos, reason = 'sin') {
+    if (this.deityWrathActive) return false;
+    this.deityWrathActive = true;
+    this.wrathTimer = 15.0;
+    this.wrathStrikeTimer = 0.25;
+    this.wrathLaunchTimer = 0.6;
+    this.hellDragPlayed = false;
+
+    // Ensure all 5 Supreme Deities are present in the sky in Wrath Mode!
+    const existingDeities = this.allies.filter((a) => a.isDeity);
+    if (existingDeities.length === 0) {
+      this.deitiesSummoned = false;
+      this.summonFiveDeities(originPos || new THREE.Vector3(0, 2, -20));
+    } else {
+      existingDeities.forEach((d) => {
+        d.alive = true;
+        d.ascending = false;
+        d.hp = 999999;
+        d.group.visible = true;
+        if (!d.group.parent) this.scene.add(d.group);
+        d.group.position.y = Math.max(12, this.getGroundY(d.group.position.x, d.group.position.z) + 12);
+      });
+    }
+    this.allies.forEach((d) => {
+      if (d.isDeity) {
+        d.wrathMode = true;
+        d.model?.traverse((c) => {
+          if (c.isMesh && c.material && c.material.color) {
+            c.material.color.lerp(new THREE.Color(0xff2222), 0.45);
+          }
+        });
+      }
+    });
+
+    this.audio.playVoice?.('divine_wrath', 15000);
+    this.audio.playNuclearBoom?.();
+    if (this.cb.onDivineWrathStart) this.cb.onDivineWrathStart(reason);
+    if (this.cb.showToast) {
+      this.cb.showToast(reason === 'second_prayer'
+        ? '⚡😡 เจ้าบังอาจรบกวนทวยเทพเป็นครั้งที่สอง! ปวงเทพพิโรธถล่มโลกให้สิ้นซาก!'
+        : '⚡😡 เจ้าทำลายชาวบ้านและพระนคร! ปวงเทพพิโรธล้างโลกและจะฉุดเจ้าลงสู่นรกภูมิ!');
+    }
+    return true;
+  }
+
+  recordPlayerSin(originPos, label = 'villager') {
+    if (this.deityWrathActive) return;
+    this.playerSinCount += label === 'city_building' ? 2 : 1;
+    if (this.deitiesSummoned || this.deitiesAscendedOnce) {
+      if (this.playerSinCount >= 2) {
+        this.triggerDivineWrath(originPos, 'sin');
+      } else if (this.cb.showToast) {
+        this.cb.showToast('⚠️ ทวยเทพทรงจับตามองบาปกรรมของเจ้า! หากยังทำลายชาวบ้านหรือเมืองอีก ทัณฑ์สวรรค์จะบังเกิด!');
+      }
+    } else if (this.playerSinCount === 3 && this.cb.showToast) {
+      this.cb.showToast('⚠️ บาปกรรมสะสมมากขึ้น! หากขอพรทวยเทพแล้วยังทำลายชาวบ้าน ทวยเทพจะพิโรธล้างโลก!');
+    }
+  }
+
   // Summon the 5 Immortal Supreme Deities from the Secret Forest Altar!
   summonFiveDeities(originPos) {
+    if (this.deitiesAscendedOnce && !this.deityWrathActive) {
+      this.triggerDivineWrath(originPos, 'second_prayer');
+      return true;
+    }
     if (this.deitiesSummoned) return false;
     this.deitiesSummoned = true;
 
@@ -1727,7 +1798,7 @@ export class EntityManager {
     }
   }
 
-  damageVillager(v, amount) {
+  damageVillager(v, amount, source = 'other') {
     if (!v.alive) return;
     v.hp -= amount;
     this.vfx.spawnBloodSplatter(v.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 8);
@@ -1737,16 +1808,19 @@ export class EntityManager {
       if (v.lblSprite) v.lblSprite.visible = false;
       this._setAnim(v, 'Idle');
       this.vfx.spawnBloodPool(v.group.position);
+      if (source === 'player') {
+        this.recordPlayerSin(v.group.position.clone(), 'villager');
+      }
       if (this.cb.onKill) this.cb.onKill(v);
     }
   }
 
-  damageEnemiesInRadius(center, radius, damage, damageType = 'normal') {
+  damageEnemiesInRadius(center, radius, damage, damageType = 'normal', source = 'player') {
     this.enemies.forEach((e) => {
-      if (e.alive && e.group.position.distanceTo(center) <= radius) this.damageEnemy(e, damage, false, damageType);
+      if (e.alive && e.group.position.distanceTo(center) <= radius) this.damageEnemy(e, damage, false, damageType, source);
     });
     this.villagers.forEach((v) => {
-      if (v.alive && v.group.position.distanceTo(center) <= radius) this.damageVillager(v, damage);
+      if (v.alive && v.group.position.distanceTo(center) <= radius) this.damageVillager(v, damage, source);
     });
   }
 
@@ -2225,6 +2299,64 @@ export class EntityManager {
     if (this.invasionActive && !this.mahabharataSpawned && livingInvaders.length === 0) {
       this.mahabharataSpawned = true;
       this.spawnMahabharataBosses();
+    }
+
+    // DIVINE WRATH APOCALYPSE: Destroy ALL factions, ALL buildings, ALL trees, launch player flying, then drag to Narok!
+    if (this.deityWrathActive) {
+      this.wrathTimer -= dt;
+      this.wrathStrikeTimer -= dt;
+      this.wrathLaunchTimer -= dt;
+
+      // Keep deities circling violently high above the burning world
+      this.allies.forEach((d, idx) => {
+        if (!d.isDeity) return;
+        const ang = performance.now() * 0.0014 + idx * (Math.PI * 2 / 5);
+        d.group.position.set(
+          playerPos.x + Math.cos(ang) * 26,
+          Math.max(18, this.getGroundY(playerPos.x, playerPos.z) + 18 + Math.sin(ang * 2) * 5),
+          playerPos.z + Math.sin(ang) * 26
+        );
+        d.group.lookAt(playerPos.x, playerPos.y, playerPos.z);
+      });
+
+      if (this.wrathStrikeTimer <= 0) {
+        this.wrathStrikeTimer = 0.85;
+        // Annihilate a massive random swath of the world (every building, tree, ally, enemy, villager!)
+        const rx = playerPos.x + (Math.random() - 0.5) * 110;
+        const rz = playerPos.z + (Math.random() - 0.5) * 110;
+        const strikePt = new THREE.Vector3(rx, this.getGroundY(rx, rz), rz);
+        this.vfx.spawnBranchingLightning(strikePt);
+        this.vfx.spawnExplosion(strikePt, 24, true);
+        this.audio.playExplosion?.(true);
+        if (this.cb.onDeityWorldDamage) {
+          this.cb.onDeityWorldDamage(strikePt, 52, 999999, 26, 6.5, strikePt);
+        }
+        // Destroy ALL living mortal units regardless of faction!
+        this.enemies.forEach((e) => { if (e.alive) this.damageEnemy(e, 999999, true, 'divine', 'deity'); });
+        this.allies.forEach((a) => { if (a.alive && !a.isDeity) this.damageAlly(a, 999999); });
+        this.villagers.forEach((v) => { if (v.alive) this.damageVillager(v, 999999, 'deity'); });
+      }
+
+      if (this.wrathLaunchTimer <= 0) {
+        this.wrathLaunchTimer = 1.55;
+        const angle = Math.random() * Math.PI * 2;
+        const impulse = new THREE.Vector3(Math.cos(angle) * 28, 22 + Math.random() * 10, Math.sin(angle) * 28);
+        this.vfx.spawnBranchingLightning(playerPos.clone());
+        this.audio.playLightning?.(0.95);
+        if (this.cb.onPlayerDivineLaunch) this.cb.onPlayerDivineLaunch(impulse);
+      }
+
+      if (!this.hellDragPlayed && this.wrathTimer <= 4.2) {
+        this.hellDragPlayed = true;
+        this.audio.playVoice?.('hell_drag', 15000);
+        if (this.cb.showToast) this.cb.showToast('💀🔥 ประตูนรกเปิดออกแล้ว! ยมทูตกำลังลากเจ้าลงสู่ขุมนรกภูมิ!');
+      }
+
+      if (this.wrathTimer <= 0) {
+        this.deityWrathActive = false;
+        if (this.cb.onEnterNarok) this.cb.onEnterNarok();
+      }
+      return;
     }
 
     // Grand Heavens Opening & Deity Ascension Finale once ALL Mahabharata bosses are defeated!
@@ -2765,6 +2897,8 @@ export class EntityManager {
           if (a.group.position.y > 125) {
             this.scene.remove(a.group);
             a.alive = false;
+            this.deitiesAscendedOnce = true;
+            this.deitiesSummoned = false;
             this._notifyAllyCount();
           }
           return;

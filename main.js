@@ -1,19 +1,20 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { GameAudio } from './audio.js?v=16';
-import { buildGrandHorKhamComplex } from './buildings.js?v=16';
-import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=16';
+import { GameAudio } from './audio.js?v=17';
+import { buildGrandHorKhamComplex } from './buildings.js?v=17';
+import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=17';
 import { WildlifeManager } from './wildlife.js';
-import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=16';
-import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=16';
-import { buildCaribbeanWorld } from './caribbean.js?v=16';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=17';
+import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=17';
+import { buildCaribbeanWorld } from './caribbean.js?v=17';
+import { buildNarokDimension } from './narok.js?v=17';
 import { buildHorseMesh } from './mounts.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { VFXManager } from './vfx.js?v=16';
+import { VFXManager } from './vfx.js?v=17';
 import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
-import { loadAllExternalAssets } from './assets_loader.js?v=16';
-import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=16';
+import { loadAllExternalAssets } from './assets_loader.js?v=17';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=17';
 
 // ============================================================================
 // 1. FALLBACK PROCEDURAL TEXTURES
@@ -275,6 +276,9 @@ let palace = null;
 let ayutthaya = null;
 let ayutthayaLife = null;
 let caribbean = null;
+let narok = null;
+const playerKnockbackVel = new THREE.Vector3();
+const dimensionFadeEl = document.getElementById('dimension-fade');
 let entities = null;
 let wildlife = null;
 let playerAvatar = null;
@@ -307,6 +311,7 @@ const btnStart = document.getElementById('btn-start');
 let kills = 0, destroyedBuildings = 0, destroyedTrees = 0, shakeIntensity = 0, toastTimer = null;
 
 function getWalkableGroundY(x, z) {
+  if (narok?.isActive && narok.isActive()) return narok.getGroundY(x, z);
   if (x > 115 && caribbean?.getShipDeckInfo && !caribbean.isSailingPlayerShip()) {
     const deck = caribbean.getShipDeckInfo(x, z);
     if (deck) return deck.deckY;
@@ -701,6 +706,17 @@ async function initWorld() {
     if (h.colliders) h.colliders.forEach((c) => palace.colliders.push(c));
   });
 
+  // Build Narok Underworld Dimension (hidden until Divine Wrath drags player to Hell!)
+  narok = buildNarokDimension(scene, externalAssets, vfx, audio, {
+    showToast,
+    onKill: () => { kills++; killCountEl.textContent = kills; },
+    onPlayerKnockback: (impulse) => {
+      playerKnockbackVel.add(impulse);
+      shakeIntensity = Math.max(shakeIntensity, 1.3);
+      flashScreen('rgba(255, 65, 25, 0.55)', 0.45);
+    },
+  });
+
   // Build Living Ayutthaya Island Community (Market, Food Stalls, Rice Paddies, Boats, Temple & Monks, Village Clinic!)
   ayutthayaLife = buildAyutthayaLivingWorld(scene, palace.mats, externalAssets, getTerrainHeight, ayutthaya);
 
@@ -872,6 +888,40 @@ async function initWorld() {
       const modal = document.getElementById('king-choice-modal');
       if (modal) modal.classList.remove('hidden');
     },
+    onDivineWrathStart: () => {
+      // Blood-crimson apocalypse sky eclipse!
+      fog.color.setHex(0x4a0808);
+      fog.density = 0.0052;
+      sunLight.color.setHex(0xff3318);
+      sunLight.intensity = 2.4;
+      flashScreen('rgba(255, 25, 10, 0.85)', 0.9);
+      shakeIntensity = 2.8;
+    },
+    onPlayerDivineLaunch: (impulse) => {
+      playerKnockbackVel.copy(impulse);
+      isRidingHorse = false;
+      isSeatedOnThrone = false;
+      shakeIntensity = Math.max(shakeIntensity, 1.9);
+      flashScreen('rgba(255, 50, 15, 0.65)', 0.55);
+    },
+    onEnterNarok: () => {
+      if (dimensionFadeEl) dimensionFadeEl.classList.add('active');
+      setTimeout(() => {
+        if (!narok) return;
+        narok.enter();
+        const sp = narok.getSpawnPos();
+        camera.position.copy(sp);
+        playerKnockbackVel.set(0, 0, 0);
+        isFlying = false;
+        isRidingHorse = false;
+        isSeatedOnThrone = false;
+        fog.color.setHex(0x1f0506);
+        fog.density = 0.0095;
+        sunLight.color.setHex(0xff5a22);
+        sunLight.intensity = 1.6;
+        setTimeout(() => { if (dimensionFadeEl) dimensionFadeEl.classList.remove('active'); }, 600);
+      }, 900);
+    },
     onSingerKilled: () => {
       singerAliveForBgm = false;
       if (!mahabharataBgmActive) setYoutubeBgm(null);
@@ -984,6 +1034,9 @@ function damageSpecificBuilding(b, dmg, hitPos, silentBatch = false, tier = 'nor
     });
     destroyedBuildings++;
     destroyCountEl.textContent = destroyedBuildings;
+    if (!silentBatch && entities && (entities.deitiesSummoned || entities.deitiesAscendedOnce) && !entities.deityWrathActive && !narok?.isActive()) {
+      entities.recordPlayerSin(b.worldPos.clone(), 'city_building');
+    }
     if (!silentBatch) {
       audio.playExplosion(true);
       vfx.spawnExplosion(b.worldPos, b.radius * 1.15, true);
@@ -1015,8 +1068,39 @@ function toggleThirdPerson() {
   showToast(isThirdPerson ? '🎥 มุมมองบุคคลที่ 3 (กด C เพื่อสลับกลับ)' : '👁️ มุมมองบุคคลที่ 1');
 }
 
+function returnFromNarok() {
+  if (!narok?.isActive()) return;
+  if (dimensionFadeEl) dimensionFadeEl.classList.add('active');
+  setTimeout(() => {
+    narok.exit();
+    if (palace?.restoreFullCity) palace.restoreFullCity();
+    resetTerrainAndTrees();
+    destroyedBuildings = 0;
+    destroyCountEl.textContent = '0';
+    if (entities) {
+      entities.playerSinCount = 0;
+      entities.deityWrathActive = false;
+      entities.reviveAllAllies();
+    }
+    camera.position.set(0, getWalkableGroundY(0, 44) + 1.85, 44);
+    playerKnockbackVel.set(0, 0, 0);
+    applyPreset('golden');
+    showToast('✨👑 กลับคืนสู่โลกมนุษย์แล้ว! พระนครฟื้นฟูสมบูรณ์และบาปกรรมได้รับการชำระ!');
+    setTimeout(() => { if (dimensionFadeEl) dimensionFadeEl.classList.remove('active'); }, 600);
+  }, 850);
+}
+
 function prayAtDevalaya() {
   if (!entities || !palace) return;
+
+  if (narok?.isActive()) {
+    if (narok.isAtEscapePortal(camera.position) || narok.getStatusLabel().includes('เปิดแล้ว')) {
+      returnFromNarok();
+    } else {
+      showToast('🔥 ต้องเอาชนะพญายมราชก่อน จึงจะเปิดประตูหวนคืนโลกมนุษย์ได้!');
+    }
+    return;
+  }
 
   // Check Secret Forest Celestial Shrine FIRST (summon 5 supreme deities & unlock divine flight!)
   if (secretAltarPos && camera.position.distanceTo(secretAltarPos) <= 10.5) {
@@ -1165,10 +1249,11 @@ function attackSword() {
   if (entities.villagers) {
     entities.villagers.forEach((v) => {
       if (v.alive && v.group.position.distanceTo(slashCenter) < 3.8) {
-        entities.damageVillager(v, weaponInfused ? 135 : 95);
+        entities.damageVillager(v, weaponInfused ? 135 : 95, 'player');
       }
     });
   }
+  if (narok?.isActive()) narok.damageInRadius(slashCenter, 4.8, weaponInfused ? 185 : 125);
   if (wildlife) wildlife.damageInRadius(slashCenter, 3.8, weaponInfused ? 135 : 95);
   if (caribbean?.damageShipCrewInRadius) caribbean.damageShipCrewInRadius(slashCenter, 4.2, weaponInfused ? 135 : 95);
   damageBuildingsInRadius(slashCenter, 2.8, weaponInfused ? 55 : 32, false, false, weaponInfused ? 'magic' : 'normal');
@@ -1190,6 +1275,7 @@ function attackGun() {
     shakeIntensity = Math.max(shakeIntensity, 0.38);
     vfx.spawnExpandingLightningShot(muzzleWorld, target);
     entities.damageEnemiesInRadius(target, 7.5, 165, 'magic');
+    if (narok?.isActive()) narok.damageInRadius(target, 8.5, 220);
     if (wildlife) wildlife.damageInRadius(target, 7.5, 165);
     if (caribbean?.damageShipsInRadius) caribbean.damageShipsInRadius(target, 7.5, 220);
     damageBuildingsInRadius(target, 5.5, 70, false, false, 'magic');
@@ -1201,6 +1287,7 @@ function attackGun() {
     vfx.spawnSmokePlume(muzzleWorld, 4, 0.9, 2.2, 0xdedbd5);
     vfx.spawnSparks(target, 12, 12, 0xffcc55);
     entities.damageEnemiesInRadius(target, 2.4, 130, 'normal');
+    if (narok?.isActive()) narok.damageInRadius(target, 4.2, 165);
     if (wildlife) wildlife.damageInRadius(target, 2.6, 130);
     if (caribbean?.damageShipCrewInRadius) caribbean.damageShipCrewInRadius(target, 3.2, 130);
     damageBuildingsInRadius(target, 2.4, 38, false, false, 'normal');
@@ -1269,6 +1356,7 @@ function castLightning() {
 
   vfx.spawnBranchingLightning(target);
   entities.damageEnemiesInRadius(target, 12, 180, 'magic');
+  if (narok?.isActive()) narok.damageInRadius(target, 14, 280);
   if (wildlife) wildlife.damageInRadius(target, 12, 180);
   if (caribbean?.damageShipsInRadius) caribbean.damageShipsInRadius(target, 12, 260);
   damageBuildingsInRadius(target, 10, 95, false, false, 'magic');
@@ -1358,6 +1446,7 @@ function castDestructionBlast() {
 
   vfx.spawnExplosion(target, 14, true);
   entities.damageEnemiesInRadius(target, 20, 400, 'magic');
+  if (narok?.isActive()) narok.damageInRadius(target, 22, 520);
   if (wildlife) wildlife.damageInRadius(target, 20, 400);
   if (caribbean?.damageShipsInRadius) caribbean.damageShipsInRadius(target, 22, 480);
   if (caribbean?.spawnTsunamiWave && (target.x > 80 || Math.abs(target.z) < 28 || Math.abs(target.x) > 48)) {
@@ -1415,6 +1504,7 @@ function launchSuryaChakraNow() {
       shakeIntensity = 3.5;
       damageBuildingsInRadius(pt, 85, 999999, false, true, 'divine');
       entities.damageEnemiesInRadius(pt, 85, 999999, 'divine');
+      if (narok?.isActive()) narok.damageInRadius(pt, 95, 4500);
       if (wildlife) wildlife.damageInRadius(pt, 85, 999999);
       if (caribbean?.damageShipsInRadius) caribbean.damageShipsInRadius(pt, 95, 99999);
       if (caribbean?.spawnTsunamiWave) {
@@ -2025,9 +2115,22 @@ function animate() {
       camera.position.z += shipDeck.dz;
     }
 
-    const inFloodedCrater = craterWaterPools.find((p) => Math.hypot(camera.position.x - p.x, camera.position.z - p.z) <= p.r);
-    const inRiver = !!(ayutthaya?.isInRiver && ayutthaya.isInRiver(camera.position.x, camera.position.z));
-    const inOcean = !!(caribbean?.isInOcean && caribbean.isInOcean(camera.position.x, camera.position.z) && !caribbean.isSailingPlayerShip());
+    // Apply Divine Wrath / Lord Yama knockback launch physics!
+    if (playerKnockbackVel.lengthSq() > 0.25) {
+      camera.position.addScaledVector(playerKnockbackVel, dt);
+      playerKnockbackVel.x *= Math.max(0, 1 - dt * 1.4);
+      playerKnockbackVel.z *= Math.max(0, 1 - dt * 1.4);
+      playerKnockbackVel.y -= 24.0 * dt;
+      const floorNow = getWalkableGroundY(camera.position.x, camera.position.z) + 1.82;
+      if (camera.position.y < floorNow) {
+        camera.position.y = floorNow;
+        if (playerKnockbackVel.y < 0) playerKnockbackVel.y = 0;
+      }
+    }
+
+    const inFloodedCrater = narok?.isActive() ? null : craterWaterPools.find((p) => Math.hypot(camera.position.x - p.x, camera.position.z - p.z) <= p.r);
+    const inRiver = !narok?.isActive() && !!(ayutthaya?.isInRiver && ayutthaya.isInRiver(camera.position.x, camera.position.z));
+    const inOcean = !narok?.isActive() && !!(caribbean?.isInOcean && caribbean.isInOcean(camera.position.x, camera.position.z) && !caribbean.isSailingPlayerShip());
     const inWater = !shipDeck && (inRiver || inOcean || !!inFloodedCrater);
     const activeWaterLevel = inFloodedCrater ? inFloodedCrater.y : (inOcean ? caribbean.seaLevel : (ayutthaya?.waterLevel ?? 0.42));
     if (inWater && isRidingHorse) {
@@ -2046,7 +2149,10 @@ function animate() {
       camera.updateProjectionMatrix();
     }
 
-    if (caribbean?.isSailingPlayerShip && caribbean.isSailingPlayerShip()) {
+    if (narok?.isActive()) {
+      locationLabel.textContent = narok.getStatusLabel();
+      if (narok.isAtEscapePortal(camera.position)) returnFromNarok();
+    } else if (caribbean?.isSailingPlayerShip && caribbean.isSailingPlayerShip()) {
       caribbean.update(dt, camera.position, moveF, moveR);
       const helm = caribbean.getPlayerShipHelmPos();
       if (helm) camera.position.copy(helm);
@@ -2057,8 +2163,12 @@ function animate() {
       rightVec.crossVectors(forwardVec, camera.up).normalize();
       moveVec.set(0, 0, 0).addScaledVector(forwardVec, moveF).addScaledVector(rightVec, moveR);
       if (moveVec.lengthSq() > 0) moveVec.normalize().multiplyScalar(speed * dt);
-      const nx = THREE.MathUtils.clamp(camera.position.x + moveVec.x, -260, 540);
-      const nz = THREE.MathUtils.clamp(camera.position.z + moveVec.z, -340, 340);
+      const minX = narok?.isActive() ? -46 : -260;
+      const maxX = narok?.isActive() ? 46 : 540;
+      const minZ = narok?.isActive() ? 1140 : -340;
+      const maxZ = narok?.isActive() ? 1260 : 340;
+      const nx = THREE.MathUtils.clamp(camera.position.x + moveVec.x, minX, maxX);
+      const nz = THREE.MathUtils.clamp(camera.position.z + moveVec.z, minZ, maxZ);
       camera.position.x = nx;
       camera.position.z = nz;
       camera.position.y += moveVec.y;
@@ -2074,8 +2184,12 @@ function animate() {
       moveVec.set(0, 0, 0).addScaledVector(forwardVec, moveF).addScaledVector(rightVec, moveR);
       if (moveVec.lengthSq() > 0) moveVec.normalize().multiplyScalar(speed * dt);
 
-      const nx = THREE.MathUtils.clamp(camera.position.x + moveVec.x, -260, 540);
-      const nz = THREE.MathUtils.clamp(camera.position.z + moveVec.z, -340, 340);
+      const minX = narok?.isActive() ? -46 : -260;
+      const maxX = narok?.isActive() ? 46 : 540;
+      const minZ = narok?.isActive() ? 1140 : -340;
+      const maxZ = narok?.isActive() ? 1260 : 340;
+      const nx = THREE.MathUtils.clamp(camera.position.x + moveVec.x, minX, maxX);
+      const nz = THREE.MathUtils.clamp(camera.position.z + moveVec.z, minZ, maxZ);
       if (!hitsWall(nx, camera.position.z, camera.position.y)) camera.position.x = nx;
       if (!hitsWall(camera.position.x, nz, camera.position.y)) camera.position.z = nz;
 
@@ -2160,7 +2274,10 @@ function animate() {
       fog.density = p.fogDensity;
     }
 
-    if (caribbean?.isSailingPlayerShip && caribbean.isSailingPlayerShip()) {
+    if (narok?.isActive()) {
+      locationLabel.textContent = narok.getStatusLabel();
+      if (narok.isAtEscapePortal(camera.position)) returnFromNarok();
+    } else if (caribbean?.isSailingPlayerShip && caribbean.isSailingPlayerShip()) {
       locationLabel.textContent = '⛵ แล่นเรือสำเภา (แคริบเบียน)';
     } else if (shipDeck) {
       locationLabel.textContent = '🚶 บนดาดฟ้าเรือสำเภา';
@@ -2196,14 +2313,18 @@ function animate() {
   }
 
   // PAUSE ALL BATTLE AI & SHOOTING UNTIL PLAYER STARTS GAME (isPlaying())!
-  if (entities && isPlaying()) entities.update(dt, camera.position);
-  if (wildlife && isPlaying()) wildlife.update(dt, camera.position);
-  if (ayutthaya) ayutthaya.update(dt);
-  if (ayutthayaLife) ayutthayaLife.update(dt, camera.position, audio);
-  if (sunDustPoints) {
-    sunDustPoints.rotation.y += dt * 0.012;
+  if (narok?.isActive()) {
+    if (isPlaying()) narok.update(dt, camera.position);
+  } else {
+    if (entities && isPlaying()) entities.update(dt, camera.position);
+    if (wildlife && isPlaying()) wildlife.update(dt, camera.position);
+    if (ayutthaya) ayutthaya.update(dt);
+    if (ayutthayaLife) ayutthayaLife.update(dt, camera.position, audio);
+    if (sunDustPoints) {
+      sunDustPoints.rotation.y += dt * 0.012;
+    }
+    if (caribbean && !caribbean.isSailingPlayerShip()) caribbean.update(dt, camera.position, 0, 0);
   }
-  if (caribbean && !caribbean.isSailingPlayerShip()) caribbean.update(dt, camera.position, 0, 0);
   vfx.update(dt);
 
   if (palace?.cityBarrierMesh?.visible) {
