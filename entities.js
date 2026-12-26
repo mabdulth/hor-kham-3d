@@ -324,50 +324,166 @@ export class EntityManager {
     this._notifyAllyCount();
   }
 
-  // Trigger DIVINE WRATH APOCALYPSE (2nd prayer after ascension OR harming villagers/city!)
+  // Trigger DIVINE WRATH APOCALYPSE -> 6.5s later, Jesus, Buddha, Wanda, Doctor Strange & Harry Potter Army arrive to save you!
   triggerDivineWrath(originPos, reason = 'sin') {
     if (this.deityWrathActive) return false;
     this.deityWrathActive = true;
-    this.wrathTimer = 15.0;
+    this.wrathRescueTimer = 6.5;
+    this.wrathRescueSpawned = false;
     this.wrathStrikeTimer = 0.25;
     this.wrathLaunchTimer = 0.6;
-    this.hellDragPlayed = false;
+    this.wrathVictoryAnnounced = false;
 
-    // Ensure all 5 Supreme Deities are present in the sky in Wrath Mode!
-    const existingDeities = this.allies.filter((a) => a.isDeity);
+    // Ensure all 5 Supreme Deities exist, then convert them into targetable Wrath Bosses in this.enemies!
+    let existingDeities = this.allies.filter((a) => a.isDeity);
     if (existingDeities.length === 0) {
       this.deitiesSummoned = false;
       this.summonFiveDeities(originPos || new THREE.Vector3(0, 2, -20));
-    } else {
-      existingDeities.forEach((d) => {
-        d.alive = true;
-        d.ascending = false;
-        d.hp = 999999;
-        d.group.visible = true;
-        if (!d.group.parent) this.scene.add(d.group);
-        d.group.position.y = Math.max(12, this.getGroundY(d.group.position.x, d.group.position.z) + 12);
-      });
+      existingDeities = this.allies.filter((a) => a.isDeity);
     }
-    this.allies.forEach((d) => {
-      if (d.isDeity) {
-        d.wrathMode = true;
-        d.model?.traverse((c) => {
-          if (c.isMesh && c.material && c.material.color) {
-            c.material.color.lerp(new THREE.Color(0xff2222), 0.45);
-          }
-        });
-      }
+    this.allies = this.allies.filter((a) => !a.isDeity);
+    existingDeities.forEach((d, idx) => {
+      d.alive = true;
+      d.ascending = false;
+      d.isDeity = true;
+      d.isWrathBoss = true;
+      d.isBoss = true;
+      d.wrathMode = true;
+      d.isImportantNameplate = true;
+      d.hp = 3800;
+      d.maxHp = 3800;
+      d.deityIdx = idx;
+      d.group.visible = true;
+      if (!d.group.parent) this.scene.add(d.group);
+      d.group.position.y = Math.max(14, this.getGroundY(d.group.position.x, d.group.position.z) + 14);
+      if (d.lblSprite) d.lblSprite.visible = true;
+      d.model?.traverse((c) => {
+        if (c.isMesh && c.material && c.material.color) {
+          c.material.color.lerp(new THREE.Color(0xff2222), 0.5);
+        }
+      });
+      if (!this.enemies.includes(d)) this.enemies.push(d);
     });
+    this._notifyAllyCount();
 
     this.audio.playVoice?.('divine_wrath', 15000);
     this.audio.playNuclearBoom?.();
     if (this.cb.onDivineWrathStart) this.cb.onDivineWrathStart(reason);
     if (this.cb.showToast) {
       this.cb.showToast(reason === 'second_prayer'
-        ? '⚡😡 เจ้าบังอาจรบกวนทวยเทพเป็นครั้งที่สอง! ปวงเทพพิโรธถล่มโลกให้สิ้นซาก!'
-        : '⚡😡 เจ้าทำลายชาวบ้านและพระนคร! ปวงเทพพิโรธล้างโลกและจะฉุดเจ้าลงสู่นรกภูมิ!');
+        ? '⚡😡 ปวงเทพพิโรธแล้ว! กำลังทำลายล้างทุกสิ่ง! เตรียมรับการช่วยเหลือจากทวยเทพและจอมเวทย์พหุจักรวาล!'
+        : '⚡😡 เจ้าทำลายชาวบ้านและเมือง! ปวงเทพพิโรธรุมทำร้ายเจ้า — อดทนไว้ กำลังมีผู้เสด็จลงมาช่วย!');
     }
     return true;
+  }
+
+  // Spawn SACRED & MULTIVERSE RESCUE ALLIANCE to save the player from Hell and defeat the 5 Wrath Deities!
+  spawnSacredMultiverseAlliance(playerPos) {
+    if (this.wrathRescueSpawned) return;
+    this.wrathRescueSpawned = true;
+    this.audio.playVoice?.('sacred_rescue', 15000);
+    this.audio.playSuryaCharge?.(1.2);
+    if (this.cb.showToast) {
+      this.cb.showToast('✝️☸️🔴🌀⚡ พระเยซู พระพุทธเจ้า วานด้า หมอแปลก และกองทัพแฮร์รี่ พอตเตอร์ ลงมาช่วยท่านแล้ว! ปกป้องท่านไม่ให้ตกนรก!');
+    }
+
+    const mkHalo = (color, r = 0.72, y = 2.25) => {
+      const h = new THREE.Mesh(
+        new THREE.TorusGeometry(r, 0.08, 8, 24),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.94, blending: THREE.AdditiveBlending })
+      );
+      h.position.set(0, y, -0.35);
+      return h;
+    };
+
+    const specs = [
+      // 1. Jesus Christ (พระเยซูคริสต์)
+      { key: 'jesus', female: false, label: '✝️ พระเยซูคริสต์ (ผู้ช่วยรอด)', tint: 0xf8f5eb, halo: 0xfff5c0, bolt: 0xfff5b8, hover: true, scale: 1.38, ox: -5.5, oz: -5, weapon: 'staff', bg: 'rgba(110,82,24,0.92)' },
+      // 2. Lord Buddha (พระพุทธเจ้า)
+      { key: 'buddha', female: false, label: '☸️ พระพุทธเจ้า (ธรรมจักรคุ้มครอง)', tint: 0xf5b828, halo: 0xffd84d, bolt: 0xffd84d, hover: true, scale: 1.42, ox: 5.5, oz: -5, weapon: 'none', bg: 'rgba(130,85,12,0.92)' },
+      // 3. Wanda / Scarlet Witch (วานด้า)
+      { key: 'wanda', female: true, label: '🔴 วานด้า (Scarlet Witch)', tint: 0xba1132, halo: 0xff1a4b, bolt: 0xff1a4b, hover: true, scale: 1.15, ox: -10, oz: 2, bg: 'rgba(120,10,32,0.92)' },
+      // 4. Doctor Strange (หมอแปลก)
+      { key: 'strange', female: false, label: '🌀 หมอแปลก (Doctor Strange)', tint: 0x1d3f7a, halo: 0xffa500, bolt: 0xffaa22, hover: true, scale: 1.18, ox: 10, oz: 2, weapon: 'none', bg: 'rgba(16,42,92,0.92)' },
+      // 5–10. Harry Potter Wizard Army
+      { key: 'harry', female: false, label: '⚡ แฮร์รี่ พอตเตอร์', tint: 0x262630, halo: null, bolt: 0xef4444, hover: false, scale: 1.06, ox: -4, oz: 6, weapon: 'staff', bg: 'rgba(92,16,16,0.88)' },
+      { key: 'hermione', female: true, label: '📚 เฮอร์ไมโอนี่', tint: 0x3b1f28, halo: null, bolt: 0x38bdf8, hover: false, scale: 1.02, ox: -8, oz: 7, bg: 'rgba(30,52,92,0.88)' },
+      { key: 'ron', female: false, label: '🪄 รอน วีสลีย์', tint: 0x42241e, halo: null, bolt: 0xfacc15, hover: false, scale: 1.05, ox: 4, oz: 6, weapon: 'staff', bg: 'rgba(110,48,18,0.88)' },
+      { key: 'dumbledore', female: false, label: '🧙‍♂️ ดัมเบิลดอร์', tint: 0x4a3d6b, halo: 0x9be7ff, bolt: 0xe0f2fe, hover: false, scale: 1.14, ox: 0, oz: 8, weapon: 'staff', bg: 'rgba(42,32,88,0.92)' },
+      { key: 'auror1', female: false, label: '🪄 มือปราบมารฮอกวอตส์', tint: 0x1f2a38, halo: null, bolt: 0x4ade80, hover: false, scale: 1.05, ox: 8, oz: 7, weapon: 'staff', bg: 'rgba(20,42,58,0.88)' },
+      { key: 'auror2', female: false, label: '🪄 มือปราบมารฮอกวอตส์', tint: 0x2b2136, halo: null, bolt: 0xc084fc, hover: false, scale: 1.05, ox: 0, oz: -8, weapon: 'staff', bg: 'rgba(48,22,72,0.88)' },
+    ];
+
+    specs.forEach((sp, idx) => {
+      let rec;
+      if (sp.female) {
+        const lady = this._createCourtLady(playerPos.x + sp.ox, playerPos.z + sp.oz, sp.tint, sp.label);
+        this.enemies.pop(); // Move out of enemies list!
+        rec = lady;
+        rec.group.scale.setScalar(sp.scale);
+      } else {
+        const m = this._createRiggedCharacter({
+          tintColor: sp.tint, tintStrength: 0.72, weapon: sp.weapon || 'none', scale: sp.scale,
+          hat: sp.key === 'dumbledore' ? 'wizard' : undefined,
+          label: sp.label, labelBg: sp.bg, labelColor: '#fff6d6',
+        });
+        rec = { group: m.group, model: m.model, mixer: m.mixer, actions: m.actions, lblSprite: m.lblSprite, lblBaseScale: m.lblBaseScale, currentAnim: 'Idle', slashState: 0 };
+        rec.group.position.set(playerPos.x + sp.ox, this.getGroundY(playerPos.x + sp.ox, playerPos.z + sp.oz), playerPos.z + sp.oz);
+        this.scene.add(rec.group);
+      }
+
+      if (sp.halo) {
+        const halo = mkHalo(sp.halo, sp.key === 'buddha' ? 0.92 : 0.72, sp.key === 'buddha' ? 2.35 : 2.15);
+        rec.group.add(halo);
+        rec.specialHalo = halo;
+      }
+      if (sp.key === 'strange') {
+        // Flowing crimson Cloak of Levitation + twin spinning Eldritch mandalas!
+        const cloak = new THREE.Mesh(
+          new THREE.BoxGeometry(0.95, 1.55, 0.14),
+          new THREE.MeshStandardMaterial({ color: 0xb81422, roughness: 0.65, side: THREE.DoubleSide })
+        );
+        cloak.position.set(0, 1.25, -0.32);
+        rec.group.add(cloak);
+        const mandala = mkHalo(0xffa500, 0.62, 1.45);
+        mandala.position.set(0.65, 1.35, 0.55);
+        rec.group.add(mandala);
+      }
+      if (sp.key === 'wanda') {
+        // Twin glowing Scarlet Chaos Magic spheres around hands!
+        const orbMat = new THREE.MeshBasicMaterial({ color: 0xff1a4b });
+        [-0.65, 0.65].forEach((ox) => {
+          const orb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), orbMat);
+          orb.position.set(ox, 1.35, 0.45);
+          rec.group.add(orb);
+        });
+      }
+
+      // Golden arrival portal ring spark!
+      this.vfx.spawnSparks(rec.group.position.clone().add(new THREE.Vector3(0, 1.4, 0)), 18, 9, sp.bolt);
+
+      this.allies.push({
+        ...rec,
+        role: 'savior',
+        isMultiverseSavior: true,
+        isImportantNameplate: true,
+        saviorKey: sp.key,
+        saviorBolt: sp.bolt,
+        saviorHover: sp.hover,
+        saviorIdx: idx,
+        label: sp.label,
+        hp: 999999,
+        maxHp: 999999,
+        alive: true,
+        deathTime: 0,
+        offset: [sp.ox * 0.85, sp.oz * 0.85],
+        speed: 9.5,
+        cooldown: 0.6 + idx * 0.18,
+      });
+    });
+
+    this.applyNameplateSettings(this.nameplateMode, this.nameplateScale);
+    this._notifyAllyCount();
   }
 
   recordPlayerSin(originPos, label = 'villager') {
@@ -1780,7 +1896,7 @@ export class EntityManager {
   }
 
   damageAlly(ally, amount) {
-    if (!ally.alive || ally.isDeity) return;
+    if (!ally.alive || ally.isDeity || ally.isMultiverseSavior) return;
     let finalDmg = amount;
     if (ally.hasShield && amount < 9999) {
       finalDmg = amount * 0.55;
@@ -2301,60 +2417,111 @@ export class EntityManager {
       this.spawnMahabharataBosses();
     }
 
-    // DIVINE WRATH APOCALYPSE: Destroy ALL factions, ALL buildings, ALL trees, launch player flying, then drag to Narok!
+    // DIVINE WRATH APOCALYPSE -> SACRED & MULTIVERSE RESCUE BATTLE (Player NEVER dragged to Hell!)
     if (this.deityWrathActive) {
-      this.wrathTimer -= dt;
       this.wrathStrikeTimer -= dt;
       this.wrathLaunchTimer -= dt;
 
-      // Keep deities circling violently high above the burning world
-      this.allies.forEach((d, idx) => {
-        if (!d.isDeity) return;
-        const ang = performance.now() * 0.0014 + idx * (Math.PI * 2 / 5);
+      const livingWrath = this.enemies.filter((e) => e.alive && e.isWrathBoss);
+
+      // Keep surviving Wrath Deities circling violently above the burning ruins!
+      livingWrath.forEach((d, idx) => {
+        const ang = performance.now() * 0.0012 + idx * (Math.PI * 2 / Math.max(1, livingWrath.length));
         d.group.position.set(
-          playerPos.x + Math.cos(ang) * 26,
-          Math.max(18, this.getGroundY(playerPos.x, playerPos.z) + 18 + Math.sin(ang * 2) * 5),
-          playerPos.z + Math.sin(ang) * 26
+          playerPos.x + Math.cos(ang) * 28,
+          Math.max(14, this.getGroundY(playerPos.x, playerPos.z) + 14 + Math.sin(ang * 2) * 4),
+          playerPos.z + Math.sin(ang) * 28
         );
         d.group.lookAt(playerPos.x, playerPos.y, playerPos.z);
+        if (d.mixer) d.mixer.update(dt);
       });
 
-      if (this.wrathStrikeTimer <= 0) {
-        this.wrathStrikeTimer = 0.85;
-        // Annihilate a massive random swath of the world (every building, tree, ally, enemy, villager!)
-        const rx = playerPos.x + (Math.random() - 0.5) * 110;
-        const rz = playerPos.z + (Math.random() - 0.5) * 110;
+      // Continue annihilating EVERY building, tree & mortal faction until the world is completely pulverized!
+      if (this.wrathStrikeTimer <= 0 && livingWrath.length > 0) {
+        this.wrathStrikeTimer = 0.95;
+        const rx = playerPos.x + (Math.random() - 0.5) * 125;
+        const rz = playerPos.z + (Math.random() - 0.5) * 125;
         const strikePt = new THREE.Vector3(rx, this.getGroundY(rx, rz), rz);
         this.vfx.spawnBranchingLightning(strikePt);
-        this.vfx.spawnExplosion(strikePt, 24, true);
-        this.audio.playExplosion?.(true);
+        this.vfx.spawnExplosion(strikePt, 22, true);
+        this.audio.playExplosion?.(false);
         if (this.cb.onDeityWorldDamage) {
-          this.cb.onDeityWorldDamage(strikePt, 52, 999999, 26, 6.5, strikePt);
+          this.cb.onDeityWorldDamage(strikePt, 62, 999999, 24, 5.8, strikePt);
         }
-        // Destroy ALL living mortal units regardless of faction!
-        this.enemies.forEach((e) => { if (e.alive) this.damageEnemy(e, 999999, true, 'divine', 'deity'); });
-        this.allies.forEach((a) => { if (a.alive && !a.isDeity) this.damageAlly(a, 999999); });
+        this.enemies.forEach((e) => { if (e.alive && !e.isWrathBoss) this.damageEnemy(e, 999999, true, 'divine', 'deity'); });
+        this.allies.forEach((a) => { if (a.alive && !a.isMultiverseSavior && !a.isDeity) this.damageAlly(a, 999999); });
         this.villagers.forEach((v) => { if (v.alive) this.damageVillager(v, 999999, 'deity'); });
       }
 
-      if (this.wrathLaunchTimer <= 0) {
-        this.wrathLaunchTimer = 1.55;
+      // Countdown to Sacred & Multiverse Rescue arrival (6.5s after Wrath begins!)
+      if (!this.wrathRescueSpawned) {
+        this.wrathRescueTimer -= dt;
+        if (this.wrathLaunchTimer <= 0) {
+          this.wrathLaunchTimer = 1.6;
+          const angle = Math.random() * Math.PI * 2;
+          const impulse = new THREE.Vector3(Math.cos(angle) * 26, 20 + Math.random() * 8, Math.sin(angle) * 26);
+          this.vfx.spawnBranchingLightning(playerPos.clone());
+          this.audio.playLightning?.(0.95);
+          if (this.cb.onPlayerDivineLaunch) this.cb.onPlayerDivineLaunch(impulse);
+        }
+        if (this.wrathRescueTimer <= 0) {
+          this.spawnSacredMultiverseAlliance(playerPos);
+        }
+        return;
+      }
+
+      // Once Jesus & Buddha protect you: less frequent knockback so you can fight alongside them!
+      if (this.wrathLaunchTimer <= 0 && livingWrath.length > 0) {
+        this.wrathLaunchTimer = 4.2;
         const angle = Math.random() * Math.PI * 2;
-        const impulse = new THREE.Vector3(Math.cos(angle) * 28, 22 + Math.random() * 10, Math.sin(angle) * 28);
-        this.vfx.spawnBranchingLightning(playerPos.clone());
-        this.audio.playLightning?.(0.95);
+        const impulse = new THREE.Vector3(Math.cos(angle) * 16, 12, Math.sin(angle) * 16);
         if (this.cb.onPlayerDivineLaunch) this.cb.onPlayerDivineLaunch(impulse);
       }
 
-      if (!this.hellDragPlayed && this.wrathTimer <= 4.2) {
-        this.hellDragPlayed = true;
-        this.audio.playVoice?.('hell_drag', 15000);
-        if (this.cb.showToast) this.cb.showToast('💀🔥 ประตูนรกเปิดออกแล้ว! ยมทูตกำลังลากเจ้าลงสู่ขุมนรกภูมิ!');
-      }
+      // Update Sacred & Multiverse Saviors unleashing golden Dharma, Sacred Light, Scarlet Chaos, Eldritch & Hogwarts spells!
+      this.allies.forEach((sv) => {
+        if (!sv.alive || !sv.isMultiverseSavior) return;
+        if (sv.mixer) sv.mixer.update(dt);
+        if (sv.specialHalo) sv.specialHalo.rotation.z += dt * 2.2;
+        const ox = sv.offset[0], oz = sv.offset[1];
+        const hoverY = sv.saviorHover ? 3.2 + Math.sin(performance.now() * 0.003 + sv.saviorIdx) * 0.7 : 0;
+        const tx = playerPos.x + ox, tz = playerPos.z + oz;
+        const dx = tx - sv.group.position.x, dz = tz - sv.group.position.z;
+        if (Math.hypot(dx, dz) > 1.8) {
+          sv.group.position.x += dx * Math.min(1, dt * 2.5);
+          sv.group.position.z += dz * Math.min(1, dt * 2.5);
+        }
+        sv.group.position.y = this.getGroundY(sv.group.position.x, sv.group.position.z) + hoverY;
 
-      if (this.wrathTimer <= 0) {
+        if (livingWrath.length > 0) {
+          const tgt = livingWrath[sv.saviorIdx % livingWrath.length];
+          sv.group.lookAt(tgt.group.position.x, sv.group.position.y, tgt.group.position.z);
+          sv.cooldown -= dt;
+          if (sv.cooldown <= 0) {
+            sv.cooldown = sv.saviorKey === 'jesus' || sv.saviorKey === 'buddha' ? 1.55 : 1.9 + Math.random() * 0.6;
+            const orig = sv.group.position.clone().add(new THREE.Vector3(0, 1.55, 0));
+            const aim = tgt.group.position.clone().add(new THREE.Vector3(0, 2.0, 0));
+            this.vfx.spawnTracer(orig, aim, sv.saviorBolt, sv.saviorHover ? 0.42 : 0.24);
+            this.vfx.spawnExplosion(aim, sv.saviorHover ? 7 : 4, false);
+            this.vfx.spawnSparks(aim, 10, 8, sv.saviorBolt);
+            // Substantial heroic damage so the epic sky battle destroys the world before finally winning!
+            this.damageEnemy(tgt, sv.saviorKey === 'jesus' || sv.saviorKey === 'buddha' ? 210 : (sv.saviorKey === 'wanda' || sv.saviorKey === 'strange' ? 185 : 120), false, 'divine', 'deity');
+          }
+        }
+      });
+
+      // VICTORY: All 5 Wrath Deities defeated across the pulverized ruins — player SAVED from Narok!
+      if (livingWrath.length === 0 && !this.wrathVictoryAnnounced) {
+        this.wrathVictoryAnnounced = true;
         this.deityWrathActive = false;
-        if (this.cb.onEnterNarok) this.cb.onEnterNarok();
+        this.deitiesAscendedOnce = true;
+        this.deitiesSummoned = false;
+        this.playerSinCount = 0;
+        this.audio.playVoice?.('wrath_defeated', 20000);
+        if (this.cb.onWrathDefeated) this.cb.onWrathDefeated();
+        if (this.cb.showToast) {
+          this.cb.showToast('✨🌍 มหาศึกทวยเทพสิ้นสุดลงแล้ว! พระเยซู พระพุทธเจ้า วานด้า หมอแปลก และกองทัพแฮร์รี่ช่วยท่านรอดจากนรกได้แล้ว! (กด P ฟื้นฟูโลก)');
+        }
       }
       return;
     }

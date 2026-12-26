@@ -4,7 +4,7 @@ import {
   createRealisticFireCluster,
   createMegaLightningBeamModel,
   createSuryaChakraModel,
-} from './models_fx.js?v=17';
+} from './models_fx.js?v=18';
 
 // ============================================================================
 // REALISTIC VFX ENGINE:

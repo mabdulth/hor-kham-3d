@@ -1,20 +1,20 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { GameAudio } from './audio.js?v=17';
-import { buildGrandHorKhamComplex } from './buildings.js?v=17';
-import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=17';
+import { GameAudio } from './audio.js?v=18';
+import { buildGrandHorKhamComplex } from './buildings.js?v=18';
+import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=18';
 import { WildlifeManager } from './wildlife.js';
-import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=17';
-import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=17';
-import { buildCaribbeanWorld } from './caribbean.js?v=17';
-import { buildNarokDimension } from './narok.js?v=17';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=18';
+import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=18';
+import { buildCaribbeanWorld } from './caribbean.js?v=18';
+import { buildNarokDimension } from './narok.js?v=18';
 import { buildHorseMesh } from './mounts.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { VFXManager } from './vfx.js?v=17';
+import { VFXManager } from './vfx.js?v=18';
 import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
-import { loadAllExternalAssets } from './assets_loader.js?v=17';
-import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=17';
+import { loadAllExternalAssets } from './assets_loader.js?v=18';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=18';
 
 // ============================================================================
 // 1. FALLBACK PROCEDURAL TEXTURES
@@ -896,6 +896,11 @@ async function initWorld() {
       sunLight.intensity = 2.4;
       flashScreen('rgba(255, 25, 10, 0.85)', 0.9);
       shakeIntensity = 2.8;
+    },
+    onWrathDefeated: () => {
+      applyPreset('golden');
+      flashScreen('rgba(255, 245, 200, 0.85)', 0.9);
+      shakeIntensity = 1.4;
     },
     onPlayerDivineLaunch: (impulse) => {
       playerKnockbackVel.copy(impulse);
