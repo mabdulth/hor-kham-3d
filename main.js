@@ -5,20 +5,20 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { GameAudio } from './audio.js?v=20';
-import { buildGrandHorKhamComplex } from './buildings.js?v=20';
-import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=20';
+import { GameAudio } from './audio.js?v=21';
+import { buildGrandHorKhamComplex } from './buildings.js?v=21';
+import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=21';
 import { WildlifeManager } from './wildlife.js';
-import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=20';
-import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=20';
-import { buildCaribbeanWorld } from './caribbean.js?v=20';
-import { buildNarokDimension } from './narok.js?v=20';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=21';
+import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=21';
+import { buildCaribbeanWorld } from './caribbean.js?v=21';
+import { buildNarokDimension } from './narok.js?v=21';
 import { buildHorseMesh } from './mounts.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { VFXManager } from './vfx.js?v=20';
+import { VFXManager } from './vfx.js?v=21';
 import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
-import { loadAllExternalAssets } from './assets_loader.js?v=20';
-import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=20';
+import { loadAllExternalAssets } from './assets_loader.js?v=21';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=21';
 
 // ============================================================================
 // 1. FALLBACK PROCEDURAL TEXTURES
@@ -78,17 +78,42 @@ const camera = new THREE.PerspectiveCamera(80, window.innerWidth / window.innerH
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.setPixelRatio(1);
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.96;
 container.appendChild(renderer.domElement);
 
-// AAA Post-Processing Pipeline (HDR Cinematic Bloom + ACES OutputPass!)
+let _lastShadowBake = 0;
+let _shadowBakeTimer = null;
+function requestShadowBake(force = false) {
+  if (!renderer.shadowMap.enabled) return;
+  const now = performance.now();
+  if (force || now - _lastShadowBake >= 250) {
+    if (_shadowBakeTimer) { clearTimeout(_shadowBakeTimer); _shadowBakeTimer = null; }
+    renderer.shadowMap.needsUpdate = true;
+    _lastShadowBake = now;
+  } else if (!_shadowBakeTimer) {
+    _shadowBakeTimer = setTimeout(() => {
+      _shadowBakeTimer = null;
+      if (renderer.shadowMap.enabled) {
+        renderer.shadowMap.needsUpdate = true;
+        _lastShadowBake = performance.now();
+      }
+    }, Math.max(20, 250 - (now - _lastShadowBake)));
+  }
+}
+
+// AAA Post-Processing Pipeline (Half-Res HDR Cinematic Bloom + ACES OutputPass!)
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.18, 0.45, 0.94);
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth / 2)), Math.max(1, Math.floor(window.innerHeight / 2))),
+  0.18, 0.45, 0.94
+);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 let bloomEnabled = true;
@@ -370,8 +395,8 @@ function saveUiPrefs() {
 }
 
 function applyGraphicsQuality(mode = 'aaa') {
+  renderer.setPixelRatio(1);
   if (mode === 'aaa') {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = true;
     sunLight.castShadow = true;
     if (sunLight.shadow.mapSize.x !== 2048) {
@@ -381,7 +406,6 @@ function applyGraphicsQuality(mode = 'aaa') {
     }
     bloomEnabled = true;
   } else if (mode === 'balanced') {
-    renderer.setPixelRatio(1);
     renderer.shadowMap.enabled = true;
     sunLight.castShadow = true;
     if (sunLight.shadow.mapSize.x !== 1024) {
@@ -391,13 +415,15 @@ function applyGraphicsQuality(mode = 'aaa') {
     }
     bloomEnabled = false;
   } else {
-    renderer.setPixelRatio(1);
     renderer.shadowMap.enabled = false;
     sunLight.castShadow = false;
     bloomEnabled = false;
   }
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  composer.setSize(window.innerWidth, window.innerHeight);
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+  requestShadowBake(true);
 }
 
 function applyUiPrefs() {
@@ -973,6 +999,12 @@ async function initWorld() {
       setTimeout(() => {
         if (!narok) return;
         narok.enter();
+        if (caribbean?.setVisible) caribbean.setVisible(false);
+        if (ayutthayaLife?.setVisible) ayutthayaLife.setVisible(false);
+        if (terrainMesh) terrainMesh.visible = false;
+        if (instTrunk) instTrunk.visible = false;
+        if (instCanopy1) instCanopy1.visible = false;
+        if (instCanopy2) instCanopy2.visible = false;
         const sp = narok.getSpawnPos();
         camera.position.copy(sp);
         playerKnockbackVel.set(0, 0, 0);
@@ -1027,6 +1059,7 @@ async function initWorld() {
   wildlife.spawnAll();
 
   applyPreset('golden');
+  requestShadowBake(true);
   btnStart.textContent = 'เข้าสู่สมรภูมิหอคำ';
   btnStart.disabled = false;
 }
@@ -1092,6 +1125,7 @@ function damageSpecificBuilding(b, dmg, hitPos, silentBatch = false, tier = 'nor
   if (b.hp <= 0) {
     b.destroyed = true;
     b.group.visible = false;
+    requestShadowBake();
     b.colliders.forEach((c) => {
       const idx = palace.colliders.indexOf(c);
       if (idx !== -1) palace.colliders.splice(idx, 1);
@@ -1140,6 +1174,12 @@ function returnFromNarok() {
   if (dimensionFadeEl) dimensionFadeEl.classList.add('active');
   setTimeout(() => {
     narok.exit();
+    if (caribbean?.setVisible) caribbean.setVisible(true);
+    if (ayutthayaLife?.setVisible) ayutthayaLife.setVisible(true);
+    if (terrainMesh) terrainMesh.visible = true;
+    if (instTrunk) instTrunk.visible = true;
+    if (instCanopy1) instCanopy1.visible = true;
+    if (instCanopy2) instCanopy2.visible = true;
     if (palace?.restoreFullCity) palace.restoreFullCity();
     resetTerrainAndTrees();
     destroyedBuildings = 0;
@@ -1210,6 +1250,7 @@ function restoreCityNow() {
   if (!palace) return;
   if (palace.restoreFullCity) palace.restoreFullCity();
   resetTerrainAndTrees();
+  requestShadowBake(true);
   destroyedBuildings = 0;
   destroyCountEl.textContent = '0';
   flashScreen('rgba(255, 226, 130, 0.42)', 0.45);
@@ -1253,6 +1294,7 @@ function resetTerrainAndTrees() {
   craterWaterPools.length = 0;
   destroyedTrees = 0;
   treeCountEl.textContent = '0';
+  requestShadowBake(true);
 }
 
 function attackBow() {
@@ -1625,6 +1667,7 @@ function applyPreset(key) {
     palace.palaceLights.forEach((pl) => { pl.light.intensity = pl.alwaysOn ? Math.max(20, p.lampInt) : p.lampInt; });
   }
   timeLabel.textContent = p.name;
+  requestShadowBake(true);
   document.querySelectorAll('.time-btn').forEach((b) => b.classList.toggle('active', b.dataset.preset === key));
 }
 applyPreset('golden');
@@ -2029,11 +2072,12 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keyup', (e) => { keys[e.code] = false; });
 
 window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  composer.setSize(window.innerWidth, window.innerHeight);
-  bloomPass.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
 });
 
 function hitsWall(x, z, playerY = 1.8) {

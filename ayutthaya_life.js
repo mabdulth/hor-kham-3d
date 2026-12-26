@@ -27,6 +27,15 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
   const animatedDoctors = [];
   const animatedMixers = [];
 
+  // Grouped Zone Culling Containers (drastically cuts distant draw calls!)
+  const marketGroup = new THREE.Group();
+  const paddyGroup = new THREE.Group();
+  const templeGroup = new THREE.Group();
+  const clinicGroup = new THREE.Group();
+  const boatsGroup = new THREE.Group();
+  scene.add(marketGroup, paddyGroup, templeGroup, clinicGroup, boatsGroup);
+  let zoneEnabled = true;
+
   // Real Human Character Builder (hides Western fedora, preserves natural skin/eyes!)
   function makeRealHuman({ robeColor = 0x4b6e8c, female = false, ngob = false, scale = 1.0 } = {}) {
     const g = new THREE.Group();
@@ -172,7 +181,7 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
       diner.rotation.y = Math.PI;
       sg.add(diner);
     }
-    scene.add(sg);
+    marketGroup.add(sg);
   });
 
   // --------------------------------------------------------------------------
@@ -186,34 +195,36 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
     const pool = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 13.5), paddyWaterMat);
     pool.rotation.x = -Math.PI / 2;
     pool.position.set(px, py + 0.08, pz);
-    scene.add(pool);
+    paddyGroup.add(pool);
     const bank = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.28, 0.5), mudBankMat);
     bank.position.set(px, py + 0.14, pz + 6.8);
-    scene.add(bank);
+    paddyGroup.add(bank);
 
-    // Real photoscanned golden rice crop clumps (Poly Haven grass_medium_01!)
+    // Real photoscanned golden rice crop clumps (reduced 16 → 6 scaled 1.65 to cut draw calls!)
     if (extModels.riceCrop) {
-      for (let i = 0; i < 16; i++) {
-        const rx = px + ((i % 4) - 1.5) * 2.5;
-        const rz = pz + (Math.floor(i / 4) - 1.5) * 2.9;
+      for (let i = 0; i < 6; i++) {
+        const col = i % 3;
+        const row = Math.floor(i / 3);
+        const rx = px + (col - 1) * 3.4;
+        const rz = pz + (row - 0.5) * 5.2;
         const clump = extModels.riceCrop.clone(true);
         clump.position.set(rx, py + 0.05, rz);
-        clump.rotation.y = (i * 1.1) + pIdx;
-        clump.scale.setScalar(1.15 + (i % 3) * 0.22);
-        scene.add(clump);
+        clump.rotation.y = (i * 1.3) + pIdx;
+        clump.scale.setScalar(1.65 + (i % 2) * 0.18);
+        paddyGroup.add(clump);
       }
     }
     if (extModels.fern) {
       const fn = extModels.fern.clone(true);
       fn.position.set(px + 5.6, py + 0.05, pz + 5.8);
       fn.scale.setScalar(1.1);
-      scene.add(fn);
+      paddyGroup.add(fn);
     }
 
     // Real human Farmer with straw Ngob hat!
     const farmer = makeRealHuman({ robeColor: 0x2a5878, ngob: true });
     farmer.position.set(px + (pIdx % 2 === 0 ? -2.2 : 2.2), py + 0.08, pz);
-    scene.add(farmer);
+    paddyGroup.add(farmer);
     animatedFarmers.push({ mesh: farmer, phase: pIdx * 1.2, baseY: py + 0.08 });
   });
 
@@ -226,12 +237,12 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
       const fn = extModels.fern.clone(true);
       fn.position.set(tx, ty, tz);
       fn.scale.setScalar(1.55);
-      scene.add(fn);
+      paddyGroup.add(fn);
     }
     if (extModels.bananas) {
       const bn = extModels.bananas.clone(true);
       bn.position.set(tx + 0.8, ty + 0.2, tz + 0.6);
-      scene.add(bn);
+      paddyGroup.add(bn);
     }
   }
 
@@ -278,7 +289,7 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
       bStat.position.set(5, 2.2, -4.5);
       tg.add(bStat);
     }
-    scene.add(tg);
+    templeGroup.add(tg);
 
     // 4 Real Human Saffron-Robed Monks (พระสงฆ์)
     [[-3, 3], [1, 3], [-10, 6], [10, 8]].forEach(([ox, oz], idx) => {
@@ -286,7 +297,7 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
       const mx = 74 + ox, mz = -18 + oz;
       const my = getTerrainHeight(mx, mz);
       monk.position.set(mx, my, mz);
-      scene.add(monk);
+      templeGroup.add(monk);
       animatedMonks.push({ mesh: monk, cx: mx, cz: mz, baseY: my, phase: idx * 1.6, strolls: idx >= 2 });
     });
   }
@@ -327,13 +338,13 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
       v.position.set(0, 0.5, -2.2);
       cg.add(v);
     }
-    scene.add(cg);
+    clinicGroup.add(cg);
 
     // 2 Real Human Village Herbal Doctors (หมอพื้นบ้าน)
     [-1.6, 1.6].forEach((ox, idx) => {
       const doc = makeRealHuman({ robeColor: 0x268a5c, female: idx === 1 });
       doc.position.set(cx + ox, cy + 0.5, cz + 1.4);
-      scene.add(doc);
+      clinicGroup.add(doc);
       animatedDoctors.push({ mesh: doc, phase: idx * 2.1, baseY: cy + 0.5 });
     });
   }
@@ -362,17 +373,42 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
     paddler.position.set(0, -0.15, -0.25);
     bg.add(paddler);
     bg.position.y = waterY + 0.08;
-    scene.add(bg);
+    boatsGroup.add(bg);
     animatedBoats.push({ group: bg, route: rt, t: rt.phase });
   });
+
+  const paddyCenter = new THREE.Vector3(-79, 0.8, 14);
+  const clinicCenter = new THREE.Vector3(38, 0.8, 28);
+  const boatsCenter = new THREE.Vector3(0, waterY, -35);
 
   let voiceTimer = 0;
   return {
     marketCenter,
     templeCenter,
+    setVisible(vis) {
+      zoneEnabled = !!vis;
+      marketGroup.visible = zoneEnabled;
+      paddyGroup.visible = zoneEnabled;
+      templeGroup.visible = zoneEnabled;
+      clinicGroup.visible = zoneEnabled;
+      boatsGroup.visible = zoneEnabled;
+    },
     update(dt, playerPos, audio) {
+      if (!zoneEnabled) return;
       voiceTimer = Math.max(0, voiceTimer - dt);
-      animatedMixers.forEach((mx) => mx.update(dt));
+
+      if (playerPos) {
+        const px = playerPos.x, pz = playerPos.z;
+        marketGroup.visible = Math.hypot(px - marketCenter.x, pz - marketCenter.z) < 115;
+        paddyGroup.visible = Math.hypot(px - paddyCenter.x, pz - paddyCenter.z) < 115;
+        templeGroup.visible = Math.hypot(px - templeCenter.x, pz - templeCenter.z) < 120;
+        clinicGroup.visible = Math.hypot(px - clinicCenter.x, pz - clinicCenter.z) < 110;
+        boatsGroup.visible = Math.hypot(px - boatsCenter.x, pz - boatsCenter.z) < 125;
+      }
+
+      if (marketGroup.visible) {
+        animatedMixers.forEach((mx) => mx.update(dt));
+      }
 
       if (audio && playerPos && voiceTimer <= 0) {
         if (playerPos.distanceTo(marketCenter) < 16) {
@@ -384,7 +420,7 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
         }
       }
 
-      animatedBoats.forEach((b) => {
+      if (boatsGroup.visible) animatedBoats.forEach((b) => {
         b.t += dt * (b.route.speed / Math.max(10, Math.abs(b.route.end - b.route.start)));
         const ping = 0.5 + 0.5 * Math.sin(b.t * Math.PI * 2);
         const dir = Math.cos(b.t * Math.PI * 2) >= 0 ? 1 : -1;
@@ -401,12 +437,12 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
         b.group.position.y = waterY + 0.08 + Math.sin(b.t * 14) * 0.06;
       });
 
-      animatedFarmers.forEach((f) => {
+      if (paddyGroup.visible) animatedFarmers.forEach((f) => {
         f.phase += dt * 1.9;
         f.mesh.rotation.x = 0.14 + Math.sin(f.phase) * 0.08;
       });
 
-      animatedMonks.forEach((m) => {
+      if (templeGroup.visible) animatedMonks.forEach((m) => {
         m.phase += dt * 0.85;
         if (m.strolls) {
           m.mesh.position.x = m.cx + Math.cos(m.phase) * 3.8;
@@ -417,7 +453,7 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
         }
       });
 
-      animatedDoctors.forEach((d) => {
+      if (clinicGroup.visible) animatedDoctors.forEach((d) => {
         d.phase += dt * 1.4;
         d.mesh.rotation.y = Math.sin(d.phase) * 0.55;
       });

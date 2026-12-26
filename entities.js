@@ -228,6 +228,7 @@ export class EntityManager {
     this.deitiesSummoned = false;
     this.deitiesAscendedOnce = false;
     this.deityWrathActive = false;
+    this._animFrame = 0;
     this.wrathTimer = 0;
     this.wrathStrikeTimer = 0;
     this.wrathLaunchTimer = 0;
@@ -1334,6 +1335,7 @@ export class EntityManager {
       toast('🏹⚡ เรียกศัตรูระดับ 5: มนุษย์เทพมหาภารตะทั้ง 4 ตน!');
     } else if (t === '6') {
       this.deityWrathActive = false;
+    this._animFrame = 0;
       this.wrathRescueSpawned = false;
       this.wrathVictoryAnnounced = false;
       this.triggerDivineWrath(new THREE.Vector3(0, 2, -15), 'sin');
@@ -2358,7 +2360,21 @@ export class EntityManager {
     }
   }
 
+  _updateMixerLod(ent, dist, dt) {
+    if (!ent?.mixer || dist >= 85) return;
+    if (dist < 42) {
+      ent.mixer.update(dt);
+    } else {
+      if (ent._lodParity === undefined) {
+        this._lodParityNext = ((this._lodParityNext || 0) + 1) & 1;
+        ent._lodParity = this._lodParityNext;
+      }
+      if ((this._animFrame & 1) === ent._lodParity) ent.mixer.update(dt * 2);
+    }
+  }
+
   update(dt, playerPos) {
+    this._animFrame = (this._animFrame + 1) & 1023;
     // Always animate dead-body collapse even in Throne Mode (so King visibly collapses!)
     this.enemies.forEach((e) => this._updateDeadCollapse(e, dt));
     this.allies.forEach((a) => this._updateDeadCollapse(a, dt));
@@ -2634,6 +2650,7 @@ export class EntityManager {
       if (livingWrath.length === 0 && !this.wrathVictoryAnnounced) {
         this.wrathVictoryAnnounced = true;
         this.deityWrathActive = false;
+    this._animFrame = 0;
         this.deitiesAscendedOnce = true;
         this.deitiesSummoned = false;
         this.playerSinCount = 0;
@@ -2664,7 +2681,7 @@ export class EntityManager {
     }
     this.villagers.forEach((v) => {
       if (!v.alive) return;
-      if (v.group.position.distanceTo(playerPos) < 85 && v.mixer) v.mixer.update(dt);
+      this._updateMixerLod(v, v.group.position.distanceTo(playerPos), dt);
       this._updateMeleeSlash(v, dt);
 
       if (livingInvaders.length > 0) {
@@ -2726,7 +2743,7 @@ export class EntityManager {
       if (!e.alive || e.type === 'singer') return;
 
       const distToPlayer = e.group.position.distanceTo(playerPos);
-      if (distToPlayer < 85 && e.mixer) e.mixer.update(dt);
+      this._updateMixerLod(e, distToPlayer, dt);
 
       // Court Ladies & Queen: calm graceful walking inside pavilions/gardens (NO dancing!), never attack!
       if (e.isNonCombatant) {
@@ -3099,7 +3116,7 @@ export class EntityManager {
     // 4. MORTAL ALLIES, ROYAL PHYSICIANS, PUROHIT RESURRECTION & IMMORTAL SUPREME DEITIES UPDATE
     this.allies.forEach((a) => {
       if (!a.alive) return;
-      if (a.group.position.distanceTo(playerPos) < 110 && a.mixer) a.mixer.update(dt);
+      this._updateMixerLod(a, a.group.position.distanceTo(playerPos), dt);
       this._updateMeleeSlash(a, dt);
       a.cooldown = Math.max(0, a.cooldown - dt);
 

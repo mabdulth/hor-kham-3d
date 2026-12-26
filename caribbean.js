@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { createRealisticWaterMaterial } from './ayutthaya.js?v=20';
+import { createRealisticWaterMaterial } from './ayutthaya.js?v=21';
 
 // ============================================================================
 // CARIBBEAN OCEAN WORLD (มหาสมุทรแคริบเบียน):
@@ -17,6 +17,9 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
   const barrelProto = externalAssets?.models?.barrel || null;
   const humanMaleProto = externalAssets?.humanMaleGLTF?.scene || externalAssets?.soldierGLTF?.scene || null;
   const harborPos = new THREE.Vector3(128, 0.8, -30);
+  const caribbeanRoot = new THREE.Group();
+  scene.add(caribbeanRoot);
+  let zoneEnabled = true;
 
   function makeShipMesh(faction = 'navy') {
     const g = new THREE.Group();
@@ -104,7 +107,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
   const ocean = new THREE.Mesh(new THREE.PlaneGeometry(520, 860, 1, 1), oceanMat);
   ocean.rotation.x = -Math.PI / 2;
   ocean.position.set(378, seaLevel, 0);
-  scene.add(ocean);
+  caribbeanRoot.add(ocean);
 
   // Golden sandy beach strip blending land into sea
   const beach = new THREE.Mesh(
@@ -113,7 +116,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
   );
   beach.rotation.x = -Math.PI / 2;
   beach.position.set(118, 0.12, 0);
-  scene.add(beach);
+  caribbeanRoot.add(beach);
 
   // 2. Royal Wooden Harbor Pier (ท่าเรือหลวง — summon ship here!)
   const pierGroup = new THREE.Group();
@@ -143,7 +146,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
   );
   beacon.position.set(25, 18, 0);
   pierGroup.add(beacon);
-  scene.add(pierGroup);
+  caribbeanRoot.add(pierGroup);
 
   // 3. Three Tropical Caribbean Islands + 2 Destructible Coastal Stone Sea Fortresses
   const islandSpecs = [
@@ -233,7 +236,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
       });
     }
 
-    scene.add(ig);
+    caribbeanRoot.add(ig);
   });
 
   // 4. Six Autonomous Sailing Galleons in OPEN SEA LANES (zero island clipping!)
@@ -248,7 +251,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
   ];
   fleetSpecs.forEach((fs) => {
     const mesh = makeShipMesh(fs.faction);
-    scene.add(mesh);
+    caribbeanRoot.add(mesh);
     const shipRec = {
       ...fs,
       mesh,
@@ -310,7 +313,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
     const startR = 9;
     g.position.set(origin.x, seaLevel, origin.z);
     g.scale.set(startR, height, startR);
-    scene.add(g);
+    caribbeanRoot.add(g);
 
     audio.playExplosion?.(true);
     vfx.spawnSmokePlume(g.position.clone().add(new THREE.Vector3(0, 4, 0)), 10, 6, 7, 0xd8f8ff);
@@ -394,7 +397,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
       new THREE.MeshBasicMaterial({ color: ownerFaction === 'player' ? 0xffe066 : 0x1c1c1e })
     );
     ball.position.copy(origin);
-    scene.add(ball);
+    caribbeanRoot.add(ball);
     vfx.spawnSmokePlume(origin, 3, 1.8, 2.5, 0xdcd9d2);
     cannonballs.push({
       mesh: ball,
@@ -419,7 +422,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
         bobPhase: 0,
       };
       playerShip.mesh.position.copy(playerShip.pos);
-      scene.add(playerShip.mesh);
+      caribbeanRoot.add(playerShip.mesh);
       sailingPlayerShip = true;
       if (callbacks.showToast) callbacks.showToast('⛵ เสกเรือสำเภาหลวงออกมหาสมุทรแคริบเบียนแล้ว! (W/S แล่น / A/D เลี้ยว / คลิกซ้าย ยิงปืนใหญ่ / N ลงเรือ)');
       return { boarded: true, pos: playerShip.pos.clone() };
@@ -532,10 +535,17 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
     summonOrTogglePlayerShip,
     firePlayerShipBroadsides,
     isSailingPlayerShip: () => sailingPlayerShip,
+    setVisible: (vis) => {
+      zoneEnabled = !!vis;
+      caribbeanRoot.visible = zoneEnabled;
+    },
     getPlayerShipHelmPos: () => playerShip
       ? new THREE.Vector3(playerShip.pos.x, playerShip.pos.y + 6.4, playerShip.pos.z)
       : null,
     update(dt, playerPos, moveF = 0, moveR = 0) {
+      const shouldShow = zoneEnabled && (sailingPlayerShip || tsunamis.length > 0 || (playerPos && playerPos.x > 42));
+      caribbeanRoot.visible = shouldShow;
+      if (!shouldShow) return;
       oceanWater.update(dt);
       battleToastCooldown = Math.max(0, battleToastCooldown - dt);
 
@@ -619,7 +629,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
           }
         });
         if (w.life <= 0 || w.radius >= w.maxRadius) {
-          scene.remove(w.group);
+          caribbeanRoot.remove(w.group);
           tsunamis.splice(i, 1);
         }
       }
@@ -755,7 +765,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
           hit = true;
         }
         if (hit) {
-          scene.remove(cb.mesh);
+          caribbeanRoot.remove(cb.mesh);
           cannonballs.splice(i, 1);
         }
       }

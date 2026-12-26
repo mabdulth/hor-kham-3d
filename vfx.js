@@ -4,7 +4,7 @@ import {
   createRealisticFireCluster,
   createMegaLightningBeamModel,
   createSuryaChakraModel,
-} from './models_fx.js?v=20';
+} from './models_fx.js?v=21';
 
 // ============================================================================
 // REALISTIC VFX ENGINE:
@@ -376,7 +376,7 @@ export class VFXManager {
         new THREE.MeshStandardMaterial({ color: colors[i % colors.length], roughness: 0.75 })
       );
       chunk.position.copy(pos).add(new THREE.Vector3((Math.random() - 0.5) * radius * 0.7, 0.6 + Math.random() * (big ? 6 : 1.5), (Math.random() - 0.5) * radius * 0.7));
-      chunk.castShadow = true;
+      chunk.castShadow = false;
       this.scene.add(chunk);
       this.debris.push({
         mesh: chunk,
@@ -509,7 +509,7 @@ export class VFXManager {
       else geo = new THREE.BoxGeometry(0.9 + Math.random() * 1.2, 0.7 + Math.random() * 0.9, 0.9 + Math.random() * 1.0);
 
       const m = new THREE.Mesh(geo, mats[kind]);
-      m.castShadow = true;
+      m.castShadow = false;
       m.receiveShadow = true;
       const ang = Math.random() * Math.PI * 2;
       const dist = Math.random() * Math.min(radius * 0.65, 5.5);
