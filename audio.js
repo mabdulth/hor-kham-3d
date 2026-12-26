@@ -6,6 +6,9 @@ export class GameAudio {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.voiceEnabled = true;
+    this.currentVoiceAudio = null;
+    this.voiceLastPlayed = {};
     this.windGain = null;
     this.songGain = null;
     this.noiseBuffer = null;
@@ -68,6 +71,38 @@ export class GameAudio {
     this.muted = muted;
     if (this.windGain) this.windGain.gain.value = muted ? 0 : 0.07;
     if (this.songGain) this.songGain.gain.value = muted ? 0 : 0.22;
+    if (muted && this.currentVoiceAudio) {
+      try { this.currentVoiceAudio.pause(); } catch {}
+      this.currentVoiceAudio = null;
+    }
+  }
+
+  setVoiceEnabled(enabled) {
+    this.voiceEnabled = !!enabled;
+    if (!this.voiceEnabled && this.currentVoiceAudio) {
+      try { this.currentVoiceAudio.pause(); } catch {}
+      this.currentVoiceAudio = null;
+    }
+  }
+
+  playVoice(key, cooldownMs = 6000) {
+    if (this.muted || !this.voiceEnabled || !key) return;
+    const now = performance.now();
+    if (this.voiceLastPlayed[key] && now - this.voiceLastPlayed[key] < cooldownMs) return;
+    this.voiceLastPlayed[key] = now;
+    if (this.currentVoiceAudio) {
+      try { this.currentVoiceAudio.pause(); } catch {}
+      this.currentVoiceAudio = null;
+    }
+    try {
+      const a = new Audio(`./assets/voices/${key}.mp3`);
+      a.volume = 0.92;
+      this.currentVoiceAudio = a;
+      a.addEventListener('ended', () => {
+        if (this.currentVoiceAudio === a) this.currentVoiceAudio = null;
+      });
+      a.play().catch(() => {});
+    } catch {}
   }
 
   setSingerVolume(normVol) {

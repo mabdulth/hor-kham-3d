@@ -6,7 +6,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>มหาศึกหอคำเพลิงพระนาง — 3D Full HD Battle Simulator</title>
-  <link rel="stylesheet" href="style.css?v=13" />
+  <link rel="stylesheet" href="style.css?v=14" />
   <script type="importmap">
     {
       "imports": {
@@ -37,19 +37,24 @@
         <div class="pill">🛡️ พวกพ้อง: <b id="ally-count">10</b></div>
       </div>
 
-      <div class="hud-group">
+      <div class="hud-group hud-actions-desktop">
         <button id="hud-btn-ship" class="hud-btn">⛵ เรือ</button>
         <button id="hud-btn-cam" class="hud-btn">🎥 3rd</button>
         <button id="hud-btn-pray" class="hud-btn">🙏 ขอพร</button>
         <button id="hud-btn-restore" class="hud-btn">✨ ฟื้นฟูเมือง</button>
+        <button id="hud-btn-ui" class="hud-btn">🎛️ UI/ข้อความ</button>
         <button id="hud-btn-restart" class="hud-btn">🔄 เริ่มใหม่</button>
         <button id="hud-btn-menu" class="hud-btn">⏸️ เมนู</button>
-        <div class="pill">
+      </div>
+      <div class="hud-group hud-meta">
+        <button id="hud-btn-ui-mini" class="hud-btn hud-mobile-only">🎛️ UI</button>
+        <button id="hud-btn-menu-mini" class="hud-btn hud-mobile-only">⏸️</button>
+        <div class="pill loc-pill">
           <span id="compass-dir">N</span>
           <span class="divider">|</span>
           <span id="location-label">เส้นทางป่าสู่หอคำหลวง</span>
         </div>
-        <div class="pill">
+        <div class="pill fps-pill">
           <span id="fps-label">60 FPS</span>
           <span class="divider">|</span>
           <span id="time-label">แสงเย็นสีทอง</span>
@@ -140,6 +145,7 @@
         <button id="btn-fullscreen" class="secondary-btn">เปิดเต็มจอ (Full HD)</button>
         <button id="btn-restore-city" class="secondary-btn">✨ ฟื้นฟูเมือง</button>
         <button id="btn-restart-game" class="secondary-btn">🔄 โหลดเกมใหม่</button>
+        <button id="btn-ui-settings" class="secondary-btn">🎛️ ตั้งค่าข้อความ/UI</button>
         <button id="btn-mobile-toggle" class="secondary-btn">📱 โหมดมือถือ (Touch)</button>
       </div>
 
@@ -154,7 +160,49 @@
     </div>
   </div>
 
-  <!-- Mobile Touch Controls (COD Mobile / Roblox style) -->
+  <!-- Customizable UI & Text Settings Panel -->
+  <div id="ui-settings-panel" class="hidden">
+    <div class="ui-settings-card">
+      <div class="ui-settings-header">
+        <h3>🎛️ ปรับแต่งข้อความ เสียง &amp; หน้าจอ</h3>
+        <button id="ui-settings-close" class="hud-btn">✕ ปิด</button>
+      </div>
+      <div class="ui-row">
+        <span>ป้ายชื่อตัวละคร 3D</span>
+        <div class="ui-seg" id="seg-np-mode">
+          <button data-val="important">สำคัญเท่านั้น</button>
+          <button data-val="all">ทั้งหมด</button>
+          <button data-val="none">ซ่อน</button>
+        </div>
+      </div>
+      <div class="ui-row">
+        <span>ขนาดป้ายชื่อ</span>
+        <div class="ui-seg" id="seg-np-size">
+          <button data-val="0.72">เล็ก</button>
+          <button data-val="1">กลาง</button>
+          <button data-val="1.3">ใหญ่</button>
+        </div>
+      </div>
+      <div class="ui-row">
+        <span>แถบแจ้งเตือน (Toast)</span>
+        <button id="toggle-toast" class="ui-toggle on">เปิด</button>
+      </div>
+      <div class="ui-row">
+        <span>แถบคีย์ลัดด้านล่าง</span>
+        <button id="toggle-hints" class="ui-toggle on">เปิด</button>
+      </div>
+      <div class="ui-row">
+        <span>เสียงพากย์ไทยโบราณ AI</span>
+        <button id="toggle-voice" class="ui-toggle on">เปิด</button>
+      </div>
+      <div class="ui-row">
+        <span>โหมดหน้าจอโล่ง (Minimal)</span>
+        <button id="toggle-minimal" class="ui-toggle">ปิด</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Touch Controls (Decluttered 4-button core + collapsible command drawer!) -->
   <div id="mobile-controls" class="hidden">
     <div id="joy-zone">
       <div id="joy-base">
@@ -162,20 +210,25 @@
       </div>
     </div>
     <div id="look-pad"></div>
+    <button id="m-drawer-toggle" class="m-btn m-drawer-btn">☰ คำสั่ง</button>
+    <div id="mobile-drawer" class="hidden">
+      <button id="m-surya" class="m-drawer-item">☀️ สุริยจักร</button>
+      <button id="m-throne" class="m-drawer-item">👑 บัลลังก์</button>
+      <button id="m-horse" class="m-drawer-item">🐎 ม้าทรง</button>
+      <button id="m-ship" class="m-drawer-item">⛵ เรือ</button>
+      <button id="m-pray" class="m-drawer-item">🙏 ขอพร</button>
+      <button id="m-cam" class="m-drawer-item">🎥 มุมมอง</button>
+      <button id="m-restore" class="m-drawer-item">✨ ฟื้นฟู</button>
+      <button id="m-ui" class="m-drawer-item">🎛️ ข้อความ/UI</button>
+    </div>
     <div id="mobile-actions">
-      <button id="m-fire" class="m-btn m-btn-lg">🔥 โจมตี</button>
-      <button id="m-jump" class="m-btn">🦘</button>
       <button id="m-infuse" class="m-btn">⚡ R</button>
       <button id="m-blast" class="m-btn">☄️</button>
-      <button id="m-surya" class="m-btn">☀️ V</button>
-      <button id="m-throne" class="m-btn">👑 G</button>
-      <button id="m-horse" class="m-btn">🐎 X</button>
-      <button id="m-cam" class="m-btn">🎥 C</button>
-      <button id="m-pray" class="m-btn">🙏 B</button>
-      <button id="m-ship" class="m-btn">⛵ N</button>
+      <button id="m-jump" class="m-btn">🦘</button>
+      <button id="m-fire" class="m-btn m-btn-lg">🔥 โจมตี</button>
     </div>
   </div>
 
-  <script type="module" src="main.js?v=13"></script>
+  <script type="module" src="main.js?v=14"></script>
 </body>
 </html>

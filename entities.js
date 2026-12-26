@@ -47,7 +47,94 @@ function createNameSprite(text, bgColor = 'rgba(20,8,8,0.72)', textColor = '#ffe
   return sprite;
 }
 
-const goldMat = new THREE.MeshStandardMaterial({ color: 0xffd252, roughness: 0.25, metalness: 0.88 });
+const goldMat = new THREE.MeshStandardMaterial({ color: 0xe8b948, roughness: 0.24, metalness: 0.88 });
+const rubyMat = new THREE.MeshStandardMaterial({ color: 0x9e1820, roughness: 0.32, metalness: 0.55 });
+
+export function attachThaiWarriorArmor(model, opts = {}) {
+  const { roleColor = 0x7d1414, isRoyal = false, isDeity = false, isVillager = false } = opts;
+  if (isVillager) return;
+  let spine2 = null, hips = null, lArm = null, rArm = null;
+  model.traverse((n) => {
+    if (!n.isBone) return;
+    if (n.name === 'Spine2' && !spine2) spine2 = n;
+    else if (n.name === 'Hips' && !hips) hips = n;
+    else if (n.name === 'LeftArm' && !lArm) lArm = n;
+    else if (n.name === 'RightArm' && !rArm) rArm = n;
+  });
+  const lacquerMat = new THREE.MeshStandardMaterial({ color: roleColor, roughness: 0.38, metalness: 0.42 });
+  const clothMat = new THREE.MeshStandardMaterial({ color: roleColor, roughness: 0.65, metalness: 0.12, side: THREE.DoubleSide });
+  const trimMat = isDeity ? new THREE.MeshStandardMaterial({ color: 0xffe066, roughness: 0.18, metalness: 0.92, emissive: 0x442a00 }) : goldMat;
+
+  if (spine2) {
+    // Ornate Thai Breastplate (เกราะอกทองคำ)
+    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.31, 0.085), lacquerMat);
+    chest.position.set(0, 0.05, 0.115);
+    spine2.add(chest);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.29, 0.07), lacquerMat);
+    back.position.set(0, 0.05, -0.115);
+    spine2.add(back);
+    const topTrim = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.036, 0.095), trimMat);
+    topTrim.position.set(0, 0.19, 0.115);
+    spine2.add(topTrim);
+    const botTrim = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.034, 0.095), trimMat);
+    botTrim.position.set(0, -0.09, 0.115);
+    spine2.add(botTrim);
+    // Diagonal jeweled Sangwan sash (สังวาลย์)
+    const sash1 = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.42, 0.028), trimMat);
+    sash1.position.set(0, 0.06, 0.165);
+    sash1.rotation.z = 0.62;
+    spine2.add(sash1);
+    if (isRoyal || isDeity) {
+      const sash2 = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.42, 0.028), trimMat);
+      sash2.position.set(0, 0.06, 0.168);
+      sash2.rotation.z = -0.62;
+      spine2.add(sash2);
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), rubyMat);
+      gem.position.set(0, 0.07, 0.185);
+      spine2.add(gem);
+    }
+  }
+
+  // Upturned Thai royal shoulder pauldrons (อินทรธนู)
+  const addPauldron = (bone, side) => {
+    if (!bone) return;
+    const pGroup = new THREE.Group();
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.18), trimMat);
+    plate.rotation.z = side * 0.42;
+    plate.position.set(side * 0.03, 0.05, 0);
+    pGroup.add(plate);
+    const wing = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.16, 4), trimMat);
+    wing.rotation.z = side * 0.65;
+    wing.position.set(side * 0.09, 0.11, 0);
+    pGroup.add(wing);
+    bone.add(pGroup);
+  };
+  addPauldron(lArm, 1);
+  addPauldron(rArm, -1);
+
+  if (hips) {
+    // Ornate golden Thai waist belt + oval buckle (ปั้นเหน่ง)
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.195, 0.068, 12), trimMat);
+    belt.position.set(0, 0.02, 0);
+    hips.add(belt);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.075, 0.045), isRoyal || isDeity ? rubyMat : trimMat);
+    buckle.position.set(0, 0.02, 0.188);
+    hips.add(buckle);
+    // Draped royal Thai waistcloth / Chay Krang (ชายแครง & โจงกระเบน)
+    const frontTab = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.34, 0.032), clothMat);
+    frontTab.position.set(0, -0.17, 0.175);
+    hips.add(frontTab);
+    const frontHem = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.045, 0.038), trimMat);
+    frontHem.position.set(0, -0.32, 0.175);
+    hips.add(frontHem);
+    [-1, 1].forEach((s) => {
+      const sideFlap = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.28, 0.24), clothMat);
+      sideFlap.position.set(s * 0.185, -0.14, 0);
+      sideFlap.rotation.z = s * 0.18;
+      hips.add(sideFlap);
+    });
+  }
+}
 
 export function createHeadgear(hatType) {
   const g = new THREE.Group();
@@ -116,6 +203,33 @@ export class EntityManager {
     this.cityBarrierActive = false;
     this.deitiesSummoned = false;
     this.heavensAscensionTriggered = false;
+    this.nameplateMode = 'important';
+    this.nameplateScale = 1.0;
+  }
+
+  applyNameplateSettings(mode = 'important', scaleMult = 1.0) {
+    this.nameplateMode = mode;
+    this.nameplateScale = scaleMult;
+    const updateOne = (ent) => {
+      if (!ent || !ent.lblSprite) return;
+      if (!ent.alive) {
+        ent.lblSprite.visible = false;
+        return;
+      }
+      if (mode === 'none') ent.lblSprite.visible = false;
+      else if (mode === 'all') ent.lblSprite.visible = true;
+      else ent.lblSprite.visible = !!ent.isImportantNameplate;
+      if (ent.lblBaseScale) {
+        ent.lblSprite.scale.set(
+          ent.lblBaseScale.x * scaleMult,
+          ent.lblBaseScale.y * scaleMult,
+          1
+        );
+      }
+    };
+    this.enemies.forEach(updateOne);
+    this.allies.forEach(updateOne);
+    this.villagers.forEach(updateOne);
   }
 
   _isInsideCity(pos) {
@@ -225,6 +339,8 @@ export class EntityManager {
     });
 
     this._notifyAllyCount();
+    this.applyNameplateSettings(this.nameplateMode, this.nameplateScale);
+    this.audio.playVoice?.('summon_deities', 8000);
     return true;
   }
 
@@ -356,13 +472,65 @@ export class EntityManager {
         const nb = new THREE.Box3().setFromObject(model);
         if (Math.abs(nb.min.y) < 0.8) model.position.y -= nb.min.y;
       }
+      const silkColor = new THREE.Color(colorHex);
       model.traverse((c) => {
-        if (c.isMesh) {
+        if (c.isMesh && c.material) {
           c.castShadow = false;
           c.material = c.material.clone();
-          c.material.color.lerp(new THREE.Color(colorHex), 0.28);
+          const mName = c.material.name || '';
+          if (/^(T-shirt|short|belt)$/i.test(mName)) {
+            c.material.color.lerp(silkColor, 0.72);
+          }
         }
       });
+      // Attach authentic Royal Thai silk dress (ผ้าถุงจีบหน้านาง + สไบเฉียงลายทอง + รัดเกล้าทอง)
+      let fHips = null, fSpine2 = null, fHead = null;
+      model.traverse((n) => {
+        if (!n.isBone) return;
+        if (n.name.includes('Hips') && !fHips) fHips = n;
+        else if (n.name.includes('Spine2') && !fSpine2) fSpine2 = n;
+        else if (n.name.includes('Head') && !fHead) fHead = n;
+      });
+      const silkMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.48, metalness: 0.18, side: THREE.DoubleSide });
+      const brocadeMat = new THREE.MeshStandardMaterial({ color: 0xe8b948, roughness: 0.25, metalness: 0.85, side: THREE.DoubleSide });
+      if (fHips) {
+        const belt = new THREE.Mesh(new THREE.CylinderGeometry(175, 182, 58, 14), brocadeMat);
+        belt.position.set(0, 15, 0);
+        fHips.add(belt);
+        const skirt = new THREE.Mesh(new THREE.CylinderGeometry(168, 224, 860, 16), silkMat);
+        skirt.position.set(0, -420, 0);
+        fHips.add(skirt);
+        const pleat = new THREE.Mesh(new THREE.BoxGeometry(108, 868, 32), brocadeMat);
+        pleat.position.set(0, -420, 188);
+        fHips.add(pleat);
+        const hem = new THREE.Mesh(new THREE.CylinderGeometry(218, 228, 86, 16), brocadeMat);
+        hem.position.set(0, -812, 0);
+        fHips.add(hem);
+      }
+      if (fSpine2) {
+        const sabai = new THREE.Mesh(new THREE.BoxGeometry(360, 128, 260), silkMat);
+        sabai.position.set(0, 58, 0);
+        sabai.rotation.z = 0.48;
+        fSpine2.add(sabai);
+        const sabaiTrim = new THREE.Mesh(new THREE.BoxGeometry(368, 34, 268), brocadeMat);
+        sabaiTrim.position.set(0, 106, 0);
+        sabaiTrim.rotation.z = 0.48;
+        fSpine2.add(sabaiTrim);
+        const brooch = new THREE.Mesh(new THREE.OctahedronGeometry(46, 0), rubyMat);
+        brooch.position.set(0, 118, 138);
+        fSpine2.add(brooch);
+      }
+      if (fHead) {
+        const tiara = new THREE.Mesh(new THREE.TorusGeometry(112, 16, 6, 16), brocadeMat);
+        tiara.rotation.x = Math.PI / 2;
+        tiara.position.set(0, 126, 0);
+        fHead.add(tiara);
+        const isQueenRole = /จันทรเทวี|พระนาง|นางขับเสภา/.test(label);
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(isQueenRole ? 68 : 48, isQueenRole ? 280 : 175, 8), brocadeMat);
+        spire.position.set(0, isQueenRole ? 250 : 205, 0);
+        fHead.add(spire);
+      }
+
       group.add(model);
       mixer = new THREE.AnimationMixer(model);
       // Keep Idle/Walking clips upright and strip Hips.translation drift so feet stay planted
@@ -403,14 +571,21 @@ export class EntityManager {
     group.position.set(x, y, z);
     this.scene.add(group);
 
+    const isImportantLady = /จันทรเทวี|พระนาง|นางขับเสภา/.test(label);
+    const lblBaseScale = lbl.scale.clone();
+    lbl.visible = this.nameplateMode === 'all' || (this.nameplateMode === 'important' && isImportantLady);
+    lbl.scale.set(lblBaseScale.x * this.nameplateScale, lblBaseScale.y * this.nameplateScale, 1);
+
     const lady = {
       type: 'court_lady',
       isNonCombatant: true,
+      isImportantNameplate: isImportantLady,
       group,
       model,
       mixer,
       actions,
       lblSprite: lbl,
+      lblBaseScale,
       currentAnim: 'Idle',
       hp: 45,
       alive: true,
@@ -541,6 +716,12 @@ export class EntityManager {
 
       // Activate PURGE ORDER (hunts King, Loyalists & Invaders — NEVER Court Ladies!)
       this.purgeOrderActive = true;
+      if (firstSeizure) {
+        this.audio.playVoice?.('throne_seize', 12000);
+        setTimeout(() => {
+          this.audio.playVoice?.('queen_coronation', 15000);
+        }, 5200);
+      }
 
       // Royal Coronation Ceremony: Crown เจ้านางจันทรเทวี as พระนางเจ้าจันทรเทวี (อัครมเหสี)!
       if (this.queenCandidate) {
@@ -739,6 +920,7 @@ export class EntityManager {
     if (this.invasionActive) return;
     this.invasionActive = true;
     this.audio.playExplosion(false);
+    this.audio.playVoice?.('invasion', 12000);
     if (this.cb.showToast) {
       this.cb.showToast('🐘⚔️ กองทัพนอกเมืองบุกข้ามแม่น้ำแล้ว! ออกไปรบปกป้องเมืองและชาวบ้าน!');
     }
@@ -845,6 +1027,7 @@ export class EntityManager {
   // Spawn Mahabharata Demigod Bosses (มนุษย์เทพมหาภารตะ) once ALL external invaders are defeated!
   spawnMahabharataBosses() {
     this.audio.playExplosion(true);
+    this.audio.playVoice?.('mahabharata', 12000);
     const bosses = [
       { x: -20, z: 78, hp: 6200, tintColor: 0x2a45a8, label: '🏹 อรชุน (Arjuna — ศรพรหมมาส/ศรีศักติ)' },
       { x: -6, z: 82, hp: 6800, tintColor: 0xe6a117, label: '☀️ กรรณะ (Karna — บุตรสุริยเทพ)' },
@@ -894,15 +1077,32 @@ export class EntityManager {
     model.scale.setScalar(scale);
 
     const tintColor = new THREE.Color(config.tintColor || 0xffffff);
-    const tintStr = useHumanMale ? Math.min(0.42, config.tintStrength ?? 0.35) : (config.tintStrength ?? 0.65);
+    const tintStr = useHumanMale ? Math.min(0.62, config.tintStrength ?? 0.52) : (config.tintStrength ?? 0.65);
     model.traverse((child) => {
       if (child.isMesh) {
         child.castShadow = false;
         child.receiveShadow = true;
+        const mName = child.material?.name || '';
+        // Hide Western fedora hat on human_male.glb so Thai headgear sits cleanly on bare head!
+        if (useHumanMale && /Headwear/i.test(mName)) {
+          child.visible = false;
+          return;
+        }
         child.material = child.material.clone();
-        child.material.color.lerp(tintColor, tintStr);
+        // Preserve natural human skin, eyes, teeth & beard — tint clothing only!
+        if (!useHumanMale || /Outfit|Footwear|Body/i.test(mName)) {
+          child.material.color.lerp(tintColor, tintStr);
+        }
       }
     });
+    if (useHumanMale) {
+      attachThaiWarriorArmor(model, {
+        roleColor: config.tintColor || 0x7d1414,
+        isRoyal: config.hat === 'crown' || !!config.dualSword || config.scale >= 1.15,
+        isDeity: config.scale >= 1.5,
+        isVillager: (config.label || '').includes('ชาวบ้าน'),
+      });
+    }
     group.add(model);
 
     const mixer = new THREE.AnimationMixer(model);
@@ -924,8 +1124,10 @@ export class EntityManager {
     const boneScale = useHumanMale ? 1.0 : 92;
     if (config.hat && headBone) {
       const hg = createHeadgear(config.hat);
-      hg.scale.setScalar(useHumanMale ? 1.05 : 90);
-      hg.position.set(0, useHumanMale ? 0.08 : 8, 0);
+      hg.scale.setScalar(useHumanMale ? 0.96 : 90);
+      // Flush fit on bare human_male.glb forehead (headband torus already sits at local y=0.14)
+      const hatY = useHumanMale ? (config.hat === 'headband' ? 0.01 : 0.05) : 8;
+      hg.position.set(0, hatY, useHumanMale ? 0.01 : 0);
       headBone.add(hg);
     }
 
@@ -964,15 +1166,22 @@ export class EntityManager {
       leftHandBone.add(shield);
     }
 
+    const lblText = config.label || '';
+    const isImportantNameplate = /เจ้าหลวง|พระนาง|จันทรเทวี|อรชุน|กรรณะ|อัศวัตถามา|ภีษมะ|สุริยเทพ|อินทรเทพ|มหาเทพ|นารายัน|พรหม|นางขับเสภา|พลช้างศึก/.test(lblText);
     let lblSprite = null;
+    let lblBaseScale = null;
     if (config.label) {
       lblSprite = createNameSprite(config.label, config.labelBg, config.labelColor);
       lblSprite.position.y = 2.45 * scale;
+      lblBaseScale = lblSprite.scale.clone();
+      lblSprite.visible = this.nameplateMode === 'all' || (this.nameplateMode === 'important' && isImportantNameplate);
+      lblSprite.scale.set(lblBaseScale.x * this.nameplateScale, lblBaseScale.y * this.nameplateScale, 1);
       group.add(lblSprite);
     }
 
     return {
-      group, model, mixer, actions, currentAnim: 'Idle', rightArmBone, lblSprite,
+      group, model, mixer, actions, currentAnim: 'Idle', rightArmBone, lblSprite, lblBaseScale,
+      isImportantNameplate,
       hasShield: !!config.hasShield,
       baseRotY: Math.PI,
       slashState: 0,
@@ -1790,6 +1999,7 @@ export class EntityManager {
 
     if (!this.throneAggro && Math.abs(playerPos.x) < 13 && playerPos.z < -66 && playerPos.z > -94) {
       this.throneAggro = true;
+      this.audio.playVoice?.('king_challenge', 15000);
       if (this.cb.showToast) this.cb.showToast('👑 เจ้าหลวงหอคำ ทหารดาบคู่ และปุโรหิตหลวง ลุกขึ้นต่อสู้!');
     }
 
@@ -1894,6 +2104,7 @@ export class EntityManager {
           }
         });
         if (this.cb.onMahabharataDefeated) this.cb.onMahabharataDefeated();
+        this.audio.playVoice?.('heavens_victory', 20000);
       }
     }
     this.villagers.forEach((v) => {

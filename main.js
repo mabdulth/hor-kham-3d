@@ -1,18 +1,18 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { GameAudio } from './audio.js?v=13';
-import { buildGrandHorKhamComplex } from './buildings.js?v=13';
-import { EntityManager, createHeadgear } from './entities.js?v=13';
+import { GameAudio } from './audio.js?v=14';
+import { buildGrandHorKhamComplex } from './buildings.js?v=14';
+import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=14';
 import { WildlifeManager } from './wildlife.js';
-import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=13';
-import { buildCaribbeanWorld } from './caribbean.js?v=13';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=14';
+import { buildCaribbeanWorld } from './caribbean.js?v=14';
 import { buildHorseMesh } from './mounts.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { VFXManager } from './vfx.js?v=13';
+import { VFXManager } from './vfx.js?v=14';
 import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
-import { loadAllExternalAssets } from './assets_loader.js?v=13';
-import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=13';
+import { loadAllExternalAssets } from './assets_loader.js?v=14';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=14';
 
 // ============================================================================
 // 1. FALLBACK PROCEDURAL TEXTURES
@@ -304,7 +304,41 @@ const audio = new GameAudio();
 const vfx = new VFXManager(scene, getWalkableGroundY);
 audio.onLyricChange = (line) => { songLyric.textContent = line; };
 
+const defaultUiPrefs = { npMode: 'important', npScale: 1.0, toast: true, hints: true, voice: true, minimal: false };
+let uiPrefs = { ...defaultUiPrefs };
+try {
+  const saved = JSON.parse(localStorage.getItem('horkham_ui_prefs') || 'null');
+  if (saved && typeof saved === 'object') uiPrefs = { ...defaultUiPrefs, ...saved };
+} catch {}
+
+function saveUiPrefs() {
+  try { localStorage.setItem('horkham_ui_prefs', JSON.stringify(uiPrefs)); } catch {}
+}
+
+function applyUiPrefs() {
+  audio.setVoiceEnabled(uiPrefs.voice);
+  if (entities?.applyNameplateSettings) {
+    entities.applyNameplateSettings(uiPrefs.npMode, uiPrefs.npScale);
+  }
+  hud?.classList.toggle('minimal-hud', !!uiPrefs.minimal);
+  hud?.classList.toggle('hide-hints', !uiPrefs.hints);
+  if (!uiPrefs.toast) eventToast.classList.add('hidden');
+  document.querySelectorAll('#seg-np-mode button').forEach((b) => b.classList.toggle('active', b.dataset.val === uiPrefs.npMode));
+  document.querySelectorAll('#seg-np-size button').forEach((b) => b.classList.toggle('active', Number(b.dataset.val) === Number(uiPrefs.npScale)));
+  const setT = (id, val) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle('on', !!val);
+    el.textContent = val ? 'เปิด' : 'ปิด';
+  };
+  setT('toggle-toast', uiPrefs.toast);
+  setT('toggle-hints', uiPrefs.hints);
+  setT('toggle-voice', uiPrefs.voice);
+  setT('toggle-minimal', uiPrefs.minimal);
+}
+
 function showToast(msg) {
+  if (!uiPrefs.toast) return;
   eventToast.textContent = msg;
   eventToast.classList.remove('hidden');
   clearTimeout(toastTimer);
@@ -542,10 +576,15 @@ async function initWorld() {
     tpModel.traverse((c) => {
       if (c.isMesh) {
         c.castShadow = false;
+        const mName = c.material?.name || '';
+        if (useHumanTp && /Headwear/i.test(mName)) { c.visible = false; return; }
         c.material = c.material.clone();
-        c.material.color.lerp(goldCrimson, useHumanTp ? 0.34 : 0.6);
+        if (!useHumanTp || /Outfit|Footwear|Body/i.test(mName)) {
+          c.material.color.lerp(goldCrimson, useHumanTp ? 0.52 : 0.6);
+        }
       }
     });
+    if (useHumanTp) attachThaiWarriorArmor(tpModel, { roleColor: 0x8a1814, isRoyal: true });
     tpGroup.add(tpModel);
     const tpMixer = new THREE.AnimationMixer(tpModel);
     const tpActions = {};
@@ -595,8 +634,8 @@ async function initWorld() {
     const tpBoneScale = useHumanTp ? 1.0 : 92;
     if (tpHead) {
       const cMesh = createHeadgear('crown');
-      cMesh.scale.setScalar(useHumanTp ? 1.05 : 102);
-      cMesh.position.set(0, useHumanTp ? 0.08 : 8, 0);
+      cMesh.scale.setScalar(useHumanTp ? 0.96 : 102);
+      cMesh.position.set(0, useHumanTp ? 0.05 : 8, useHumanTp ? 0.01 : 0);
       tpHead.add(cMesh);
     }
     if (tpHand) {
@@ -956,6 +995,7 @@ function prayAtDevalaya() {
     entities.setCityBarrier(cityBarrierActive);
     flashScreen('rgba(110, 240, 255, 0.45)', 0.5);
     audio.playLightning(0.4);
+    audio.playVoice?.('shrine_blessing', 10000);
     showToast(cityBarrierActive
       ? '🙏✨ ขอพรเทวรูปสำเร็จ! ชุบชีวิตทหาร ชาวบ้าน และฝ่ายในทุกคนบนโลก & กางบาเรียศักดิ์สิทธิ์ป้องกันเมือง 100%!'
       : '🙏 ชุบชีวิตทหาร ชาวบ้าน และฝ่ายในทุกคนบนโลก & ยกเลิกบาเรียป้องกันเมืองแล้ว');
@@ -1170,6 +1210,7 @@ function castLightning() {
   weaponAnim = 0.8;
   const target = getAimTargetPoint(135);
   audio.playLightning();
+  audio.playVoice?.('lightning', 14000);
   flashScreen('rgba(140, 235, 255, 0.45)', 0.42);
   shakeIntensity = Math.max(shakeIntensity, 0.6);
 
@@ -1272,6 +1313,7 @@ function castSuryaChakra() {
   cosmicSkyFade = 0;
   cosmicSkyDome.visible = true;
   audio.playSuryaCharge(2.4);
+  audio.playVoice?.('surya_chakra', 12000);
   showToast('☀️ จักรวาลหมุนบนฟ้า! กำลังชาร์จสุริยจักร พรแห่งสุริยเทพ...');
 }
 
@@ -1473,6 +1515,7 @@ function startActiveYoutubeBgm() {
 
 btnStart.addEventListener('click', () => {
   audio.init();
+  audio.playVoice?.('battle_start', 60000);
   if (!currentBgmTrack) startActiveYoutubeBgm();
   if (mobileMode) {
     mobilePlayActive = true;
@@ -1489,12 +1532,37 @@ btnStart.addEventListener('click', () => {
 });
 document.getElementById('btn-restore-city')?.addEventListener('click', () => restoreCityNow());
 document.getElementById('btn-restart-game')?.addEventListener('click', () => window.location.reload());
-document.getElementById('hud-btn-ship')?.addEventListener('click', (e) => { e.stopPropagation(); caribbean?.summonOrTogglePlayerShip(camera.position); });
+document.getElementById('hud-btn-ship')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const res = caribbean?.summonOrTogglePlayerShip(camera.position);
+  if (res?.boarded) audio.playVoice?.('sail_caribbean', 20000);
+});
 document.getElementById('hud-btn-cam')?.addEventListener('click', (e) => { e.stopPropagation(); toggleThirdPerson(); });
 document.getElementById('hud-btn-pray')?.addEventListener('click', (e) => { e.stopPropagation(); prayAtDevalaya(); });
 document.getElementById('hud-btn-restore')?.addEventListener('click', (e) => { e.stopPropagation(); restoreCityNow(); });
 document.getElementById('hud-btn-restart')?.addEventListener('click', (e) => { e.stopPropagation(); window.location.reload(); });
 document.getElementById('hud-btn-menu')?.addEventListener('click', (e) => { e.stopPropagation(); enterMenu(); });
+document.getElementById('hud-btn-menu-mini')?.addEventListener('click', (e) => { e.stopPropagation(); enterMenu(); });
+
+const uiPanel = document.getElementById('ui-settings-panel');
+const openUiSettings = (e) => { e?.stopPropagation(); applyUiPrefs(); uiPanel?.classList.remove('hidden'); };
+const closeUiSettings = (e) => { e?.stopPropagation(); uiPanel?.classList.add('hidden'); };
+document.getElementById('hud-btn-ui')?.addEventListener('click', openUiSettings);
+document.getElementById('hud-btn-ui-mini')?.addEventListener('click', openUiSettings);
+document.getElementById('btn-ui-settings')?.addEventListener('click', openUiSettings);
+document.getElementById('ui-settings-close')?.addEventListener('click', closeUiSettings);
+uiPanel?.addEventListener('click', (e) => { if (e.target === uiPanel) closeUiSettings(); });
+document.querySelectorAll('#seg-np-mode button').forEach((b) => {
+  b.addEventListener('click', () => { uiPrefs.npMode = b.dataset.val; saveUiPrefs(); applyUiPrefs(); });
+});
+document.querySelectorAll('#seg-np-size button').forEach((b) => {
+  b.addEventListener('click', () => { uiPrefs.npScale = Number(b.dataset.val); saveUiPrefs(); applyUiPrefs(); });
+});
+document.getElementById('toggle-toast')?.addEventListener('click', () => { uiPrefs.toast = !uiPrefs.toast; saveUiPrefs(); applyUiPrefs(); });
+document.getElementById('toggle-hints')?.addEventListener('click', () => { uiPrefs.hints = !uiPrefs.hints; saveUiPrefs(); applyUiPrefs(); });
+document.getElementById('toggle-voice')?.addEventListener('click', () => { uiPrefs.voice = !uiPrefs.voice; saveUiPrefs(); applyUiPrefs(); });
+document.getElementById('toggle-minimal')?.addEventListener('click', () => { uiPrefs.minimal = !uiPrefs.minimal; saveUiPrefs(); applyUiPrefs(); });
+applyUiPrefs();
 btnMobileToggle?.addEventListener('click', () => {
   mobileMode = !mobileMode;
   updateMobileToggleLabel();
@@ -1605,12 +1673,21 @@ bindMobileBtn('m-jump', () => {
 });
 bindMobileBtn('m-infuse', () => toggleWeaponInfusion());
 bindMobileBtn('m-blast', () => castDestructionBlast());
-bindMobileBtn('m-surya', () => castSuryaChakra());
-bindMobileBtn('m-throne', () => toggleThroneMode());
-bindMobileBtn('m-horse', () => toggleMountHorse());
-bindMobileBtn('m-cam', () => toggleThirdPerson());
-bindMobileBtn('m-pray', () => prayAtDevalaya());
-bindMobileBtn('m-ship', () => caribbean?.summonOrTogglePlayerShip(camera.position));
+const mobileDrawer = document.getElementById('mobile-drawer');
+const toggleMobileDrawer = () => mobileDrawer?.classList.toggle('hidden');
+bindMobileBtn('m-drawer-toggle', toggleMobileDrawer);
+bindMobileBtn('m-surya', () => { mobileDrawer?.classList.add('hidden'); castSuryaChakra(); });
+bindMobileBtn('m-throne', () => { mobileDrawer?.classList.add('hidden'); toggleThroneMode(); });
+bindMobileBtn('m-horse', () => { mobileDrawer?.classList.add('hidden'); toggleMountHorse(); });
+bindMobileBtn('m-cam', () => { mobileDrawer?.classList.add('hidden'); toggleThirdPerson(); });
+bindMobileBtn('m-pray', () => { mobileDrawer?.classList.add('hidden'); prayAtDevalaya(); });
+bindMobileBtn('m-ship', () => {
+  mobileDrawer?.classList.add('hidden');
+  const res = caribbean?.summonOrTogglePlayerShip(camera.position);
+  if (res?.boarded) audio.playVoice?.('sail_caribbean', 20000);
+});
+bindMobileBtn('m-restore', () => { mobileDrawer?.classList.add('hidden'); restoreCityNow(); });
+bindMobileBtn('m-ui', () => { mobileDrawer?.classList.add('hidden'); openUiSettings(); });
 
 document.getElementById('btn-fullscreen').addEventListener('click', () => {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
@@ -1650,7 +1727,10 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'KeyP' && isPlaying()) restoreCityNow();
   if (e.code === 'KeyC' && isPlaying()) toggleThirdPerson();
   if (e.code === 'KeyB' && isPlaying()) prayAtDevalaya();
-  if (e.code === 'KeyN' && isPlaying()) caribbean?.summonOrTogglePlayerShip(camera.position);
+  if (e.code === 'KeyN' && isPlaying()) {
+    const res = caribbean?.summonOrTogglePlayerShip(camera.position);
+    if (res?.boarded) audio.playVoice?.('sail_caribbean', 20000);
+  }
   if (e.code === 'KeyV' && isPlaying()) castSuryaChakra();
   if (e.code === 'KeyX' && isPlaying()) toggleMountHorse();
   if (e.code === 'KeyQ' && isPlaying()) castLightning();
@@ -1885,7 +1965,7 @@ function animate() {
       caribbean.update(dt, camera.position, moveF, moveR);
       const helm = caribbean.getPlayerShipHelmPos();
       if (helm) camera.position.copy(helm);
-      locationLabel.textContent = '⛵ กำลังแล่นเรือสำเภาหลวงในมหาสมุทรแคริบเบียน!';
+      locationLabel.textContent = '⛵ แล่นเรือสำเภา (แคริบเบียน)';
     } else if (isFlying) {
       // Full 3D flight along look direction + Space up / Ctrl or Z down!
       camera.getWorldDirection(forwardVec); forwardVec.normalize();
@@ -1996,9 +2076,9 @@ function animate() {
     }
 
     if (caribbean?.isSailingPlayerShip && caribbean.isSailingPlayerShip()) {
-      locationLabel.textContent = '⛵ กำลังแล่นเรือสำเภาหลวงในมหาสมุทรแคริบเบียน!';
+      locationLabel.textContent = '⛵ แล่นเรือสำเภา (แคริบเบียน)';
     } else if (shipDeck) {
-      locationLabel.textContent = '🚶 เดินบนดาดฟ้าเรือสำเภา! (เทียบเรือแล้วข้ามไปสู้บนเรืออีกลำได้เลย)';
+      locationLabel.textContent = '🚶 บนดาดฟ้าเรือสำเภา';
     } else if (isUnderwater) {
       locationLabel.textContent = '🤿 กำลังดำน้ำใต้น้ำ! (Space ขึ้นผิวน้ำ / Ctrl ดำลึกลง)';
     } else if (isFlying && camera.position.y > gY + 6) {
