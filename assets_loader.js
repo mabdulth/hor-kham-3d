@@ -54,6 +54,8 @@ export async function loadAllExternalAssets() {
 
   const [
     soldierGLTF,
+    humanMaleGLTF,
+    humanFemaleGLTF,
     michelleGLTF,
     cannonGLTF,
     rifleGLTF,
@@ -76,6 +78,8 @@ export async function loadAllExternalAssets() {
     texMeteorNor,
   ] = await Promise.all([
     safeGLTF('./assets/Soldier.glb'),
+    safeGLTF('./assets/human_male.glb'),
+    safeGLTF('./assets/human_female.glb'),
     safeGLTF('./assets/Michelle.glb'),
     safeGLTF('./assets/cannon_01/cannon_01.gltf'),
     safeGLTF('./assets/bolt_action_rifle_7_62/bolt_action_rifle_7_62.gltf'),
@@ -105,6 +109,8 @@ export async function loadAllExternalAssets() {
 
   return {
     soldierGLTF,
+    humanMaleGLTF,
+    humanFemaleGLTF,
     michelleGLTF,
     models: {
       cannon: cannonGLTF ? normalizeScene(cannonGLTF.scene, 1.65) : null,

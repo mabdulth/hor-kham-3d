@@ -75,39 +75,138 @@ function buildWoodenBridge(width, length, mats) {
   return g;
 }
 
-export function buildAyutthayaRiverAndVillage(scene, mats, baseY = 0.8) {
-  const waterLevel = baseY - 0.38;
-  const riverMat = new THREE.MeshStandardMaterial({
-    color: 0x1b6ca8,
-    emissive: new THREE.Color(0x0a2e4d),
-    emissiveIntensity: 0.35,
-    roughness: 0.18,
-    metalness: 0.45,
+// Shared Realistic Animated Water Normal-Map Material (reflects sky & sunlight with scrolling ripples!)
+export function createRealisticWaterMaterial(colorHex = 0x16789c, emissiveHex = 0x052c40, repeatX = 12, repeatY = 12) {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+  const heights = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * Math.PI * 2;
+      const v = (y / size) * Math.PI * 2;
+      heights[y * size + x] =
+        Math.sin(u * 3 + v * 2) * 0.4 +
+        Math.cos(u * 5 - v * 4) * 0.28 +
+        Math.sin(u * 9 + v * 7) * 0.18 +
+        Math.cos(u * 14 - v * 11) * 0.14;
+    }
+  }
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const hL = heights[y * size + ((x - 1 + size) % size)];
+      const hR = heights[y * size + ((x + 1) % size)];
+      const hD = heights[((y - 1 + size) % size) * size + x];
+      const hU = heights[((y + 1) % size) * size + x];
+      const dx = (hL - hR) * 1.4;
+      const dy = (hD - hU) * 1.4;
+      const dz = 1.0;
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const idx = (y * size + x) * 4;
+      d[idx] = Math.round(((dx / len) * 0.5 + 0.5) * 255);
+      d[idx + 1] = Math.round(((dy / len) * 0.5 + 0.5) * 255);
+      d[idx + 2] = Math.round(((dz / len) * 0.5 + 0.5) * 255);
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const normalMap = new THREE.CanvasTexture(c);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.repeat.set(repeatX, repeatY);
+
+  const material = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    emissive: new THREE.Color(emissiveHex),
+    emissiveIntensity: 0.22,
+    normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.08,
+    metalness: 0.68,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.86,
+    side: THREE.DoubleSide,
   });
 
-  // 4 Connected Moat Channels surrounding the palace island (Ayutthaya style!)
+  let phase = 0;
+  return {
+    material,
+    normalMap,
+    update(dt) {
+      phase += dt;
+      normalMap.offset.x += dt * 0.045;
+      normalMap.offset.y += dt * 0.032;
+      material.emissiveIntensity = 0.2 + Math.sin(phase * 1.4) * 0.06;
+    },
+  };
+}
+
+export function buildAyutthayaRiverAndVillage(scene, mats, baseY = 0.8) {
+  const waterLevel = baseY - 0.38;
+  const riverWater = createRealisticWaterMaterial(0x16789c, 0x052c40, 14, 4);
+  const riverMat = riverWater.material;
+
+  // 4 Connected Subdivided Moat Channels (water dips smoothly into craters!)
   const moatSegments = [
-    // South / Front river channel (between city gate & riverside village)
-    { w: 146, d: 13, x: 0, z: 5.5 },
-    // North / Back river channel
-    { w: 146, d: 13, x: 0, z: -122.5 },
-    // West / Left river channel
-    { w: 13, d: 118, x: -66.5, z: -58.5 },
-    // East / Right river channel
-    { w: 13, d: 118, x: 66.5, z: -58.5 },
+    { w: 146, d: 13, x: 0, z: 5.5, sx: 36, sz: 4 },
+    { w: 146, d: 13, x: 0, z: -122.5, sx: 36, sz: 4 },
+    { w: 13, d: 118, x: -66.5, z: -58.5, sx: 4, sz: 32 },
+    { w: 13, d: 118, x: 66.5, z: -58.5, sx: 4, sz: 32 },
   ];
 
   const waterMeshes = [];
   moatSegments.forEach((seg) => {
-    const geo = new THREE.PlaneGeometry(seg.w, seg.d, 1, 1);
+    const geo = new THREE.PlaneGeometry(seg.w, seg.d, seg.sx, seg.sz);
     geo.rotateX(-Math.PI / 2);
     const m = new THREE.Mesh(geo, riverMat);
     m.position.set(seg.x, waterLevel, seg.z);
     scene.add(m);
     waterMeshes.push(m);
   });
+
+  function deformMoatForCraters(craterSpecs = []) {
+    if (!craterSpecs.length) return;
+    waterMeshes.forEach((m) => {
+      const pos = m.geometry.attributes.position;
+      let dirty = false;
+      for (let i = 0; i < pos.count; i++) {
+        const wx = m.position.x + pos.getX(i);
+        const wz = m.position.z + pos.getZ(i);
+        for (let j = 0; j < craterSpecs.length; j++) {
+          const s = craterSpecs[j];
+          const d = Math.hypot(wx - s.center.x, wz - s.center.z);
+          if (d < s.radius * 1.2) {
+            const t = d / (s.radius * 1.2);
+            const dip = Math.cos(t * Math.PI * 0.5) * Math.min(2.8, s.depth * 0.65);
+            const nextY = Math.min(pos.getY(i), -dip);
+            if (nextY !== pos.getY(i)) {
+              pos.setY(i, nextY);
+              dirty = true;
+            }
+          }
+        }
+      }
+      if (dirty) {
+        pos.needsUpdate = true;
+        m.geometry.computeVertexNormals();
+      }
+    });
+  }
+
+  function resetMoat() {
+    waterMeshes.forEach((m) => {
+      const pos = m.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) pos.setY(i, 0);
+      pos.needsUpdate = true;
+      m.geometry.computeVertexNormals();
+    });
+  }
 
   // Wooden Bridges crossing the river moat
   // 1. Main Front Bridge (leading straight to City Gate)
@@ -183,18 +282,18 @@ export function buildAyutthayaRiverAndVillage(scene, mats, baseY = 0.8) {
     return false;
   }
 
-  let riverPhase = 0;
   return {
     houses,
     villagerHomes,
     waterLevel,
     baseY,
+    waterMaterial: riverMat,
     isOnBridge,
     isInRiver,
+    deformMoatForCraters,
+    resetMoat,
     update(dt) {
-      riverPhase += dt * 1.4;
-      riverMat.emissiveIntensity = 0.28 + Math.sin(riverPhase) * 0.1;
-      riverMat.opacity = 0.84 + Math.cos(riverPhase * 0.8) * 0.05;
+      riverWater.update(dt);
     },
   };
 }

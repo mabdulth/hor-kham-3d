@@ -1,18 +1,18 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { GameAudio } from './audio.js?v=11';
-import { buildGrandHorKhamComplex } from './buildings.js?v=11';
-import { EntityManager, createHeadgear } from './entities.js?v=11';
+import { GameAudio } from './audio.js?v=13';
+import { buildGrandHorKhamComplex } from './buildings.js?v=13';
+import { EntityManager, createHeadgear } from './entities.js?v=13';
 import { WildlifeManager } from './wildlife.js';
-import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=11';
-import { buildCaribbeanWorld } from './caribbean.js?v=11';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=13';
+import { buildCaribbeanWorld } from './caribbean.js?v=13';
 import { buildHorseMesh } from './mounts.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { VFXManager } from './vfx.js?v=11';
+import { VFXManager } from './vfx.js?v=13';
 import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
-import { loadAllExternalAssets } from './assets_loader.js?v=11';
-import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=11';
+import { loadAllExternalAssets } from './assets_loader.js?v=13';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=13';
 
 // ============================================================================
 // 1. FALLBACK PROCEDURAL TEXTURES
@@ -220,6 +220,26 @@ function createTerrainCratersBatch(craterSpecs) {
   if (palace && palace.updateCourtyardCraters) {
     palace.updateCourtyardCraters(getTerrainHeight, craterSpecs);
   }
+  if (ayutthaya?.deformMoatForCraters) {
+    ayutthaya.deformMoatForCraters(craterSpecs);
+  }
+  // Flood deep blast craters with realistic reflective water flowing in!
+  if (ayutthaya?.waterMaterial) {
+    craterSpecs.forEach((s) => {
+      const bottomY = getTerrainHeight(s.center.x, s.center.z);
+      if (bottomY < -0.35 && s.radius >= 5.0) {
+        const poolY = Math.min(ayutthaya.waterLevel ?? 0.42, bottomY + Math.max(0.85, s.depth * 0.55));
+        const pool = new THREE.Mesh(
+          new THREE.CircleGeometry(s.radius * 0.88, 22),
+          ayutthaya.waterMaterial
+        );
+        pool.rotation.x = -Math.PI / 2;
+        pool.position.set(s.center.x, poolY, s.center.z);
+        scene.add(pool);
+        craterWaterPools.push({ mesh: pool, x: s.center.x, z: s.center.z, r: s.radius * 0.88, y: poolY });
+      }
+    });
+  }
 }
 
 function createTerrainCrater(center, radius = 7.5, depth = 2.2) {
@@ -242,6 +262,9 @@ let flightUnlocked = false;
 let isFlying = false;
 let secretAltarPos = null;
 let secretAltarRing = null;
+const craterWaterPools = [];
+const underwaterTintEl = document.getElementById('underwater-tint');
+let wasUnderwater = false;
 const _savedCamPos = new THREE.Vector3();
 let beamChargeState = null;
 let suryaChargeState = null;
@@ -261,6 +284,10 @@ const btnStart = document.getElementById('btn-start');
 let kills = 0, destroyedBuildings = 0, destroyedTrees = 0, shakeIntensity = 0, toastTimer = null;
 
 function getWalkableGroundY(x, z) {
+  if (x > 115 && caribbean?.getShipDeckInfo && !caribbean.isSailingPlayerShip()) {
+    const deck = caribbean.getShipDeckInfo(x, z);
+    if (deck) return deck.deckY;
+  }
   if (x > 115 && caribbean?.getIslandGroundY) {
     const islY = caribbean.getIslandGroundY(x, z);
     if (islY !== null) return islY;
@@ -506,22 +533,58 @@ async function initWorld() {
     scene.add(avatarGroup);
     playerAvatar = avatarGroup;
 
-    // Build Standing Animated 3rd-Person Avatar (toggle with C!)
+    // Build Standing Animated 3rd-Person Avatar (toggle with C!) — uses realistic human_male.glb!
     const tpGroup = new THREE.Group();
-    const tpModel = SkeletonUtils.clone(externalAssets.soldierGLTF.scene);
+    const useHumanTp = !!externalAssets.humanMaleGLTF;
+    const tpModel = SkeletonUtils.clone(useHumanTp ? externalAssets.humanMaleGLTF.scene : externalAssets.soldierGLTF.scene);
     tpModel.rotation.y = Math.PI;
     tpModel.scale.setScalar(1.14);
     tpModel.traverse((c) => {
       if (c.isMesh) {
         c.castShadow = false;
         c.material = c.material.clone();
-        c.material.color.lerp(goldCrimson, 0.6);
+        c.material.color.lerp(goldCrimson, useHumanTp ? 0.34 : 0.6);
       }
     });
     tpGroup.add(tpModel);
     const tpMixer = new THREE.AnimationMixer(tpModel);
     const tpActions = {};
-    externalAssets.soldierGLTF.animations.forEach((clip) => { tpActions[clip.name] = tpMixer.clipAction(clip); });
+    if (useHumanTp && externalAssets.soldierGLTF?.animations) {
+      const boneNames = new Set();
+      tpModel.traverse((n) => { if (n.name) boneNames.add(n.name); });
+      const qRoot = externalAssets.soldierGLTF.scene.children[0]?.quaternion?.clone()
+        || new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
+      const qTmp = new THREE.Quaternion();
+      externalAssets.soldierGLTF.animations.forEach((clip) => {
+        if (clip.name === 'TPose') return;
+        const tracks = [];
+        clip.tracks.forEach((tr) => {
+          if (!tr.name.endsWith('.quaternion')) return;
+          const stripped = tr.name.replace(/^mixamorig:?/, '');
+          const nodeName = stripped.split('.')[0];
+          if (!boneNames.has(nodeName)) return;
+          const c = tr.clone();
+          c.name = stripped;
+          if (nodeName === 'Hips') {
+            for (let i = 0; i < c.values.length; i += 4) {
+              qTmp.set(c.values[i], c.values[i + 1], c.values[i + 2], c.values[i + 3]);
+              qTmp.premultiply(qRoot);
+              c.values[i] = qTmp.x;
+              c.values[i + 1] = qTmp.y;
+              c.values[i + 2] = qTmp.z;
+              c.values[i + 3] = qTmp.w;
+            }
+          }
+          tracks.push(c);
+        });
+        if (tracks.length > 0) {
+          const retargeted = new THREE.AnimationClip(clip.name, clip.duration, tracks);
+          tpActions[clip.name] = tpMixer.clipAction(retargeted);
+        }
+      });
+    } else {
+      externalAssets.soldierGLTF.animations.forEach((clip) => { tpActions[clip.name] = tpMixer.clipAction(clip); });
+    }
     if (tpActions['Idle']) tpActions['Idle'].play();
     let tpHead = null, tpHand = null;
     tpModel.traverse((n) => {
@@ -529,16 +592,17 @@ async function initWorld() {
       if (n.name.includes('Head') && !tpHead) tpHead = n;
       if (n.name.includes('RightHand') && !tpHand) tpHand = n;
     });
+    const tpBoneScale = useHumanTp ? 1.0 : 92;
     if (tpHead) {
       const cMesh = createHeadgear('crown');
-      cMesh.scale.setScalar(102);
-      cMesh.position.set(0, 8, 0);
+      cMesh.scale.setScalar(useHumanTp ? 1.05 : 102);
+      cMesh.position.set(0, useHumanTp ? 0.08 : 8, 0);
       tpHead.add(cMesh);
     }
     if (tpHand) {
       const sMesh = createDetailedThaiSword(1.05);
       sMesh.rotation.set(Math.PI / 2, 0, 0);
-      sMesh.scale.multiplyScalar(92);
+      sMesh.scale.multiplyScalar(tpBoneScale);
       tpHand.add(sMesh);
     }
     tpGroup.visible = false;
@@ -946,6 +1010,9 @@ function resetTerrainAndTrees() {
     instCanopy1.instanceMatrix.needsUpdate = true;
     instCanopy2.instanceMatrix.needsUpdate = true;
   }
+  if (ayutthaya?.resetMoat) ayutthaya.resetMoat();
+  craterWaterPools.forEach((p) => { scene.remove(p.mesh); p.mesh.geometry.dispose(); });
+  craterWaterPools.length = 0;
   destroyedTrees = 0;
   treeCountEl.textContent = '0';
 }
@@ -1017,6 +1084,7 @@ function attackSword() {
     });
   }
   if (wildlife) wildlife.damageInRadius(slashCenter, 3.8, weaponInfused ? 135 : 95);
+  if (caribbean?.damageShipCrewInRadius) caribbean.damageShipCrewInRadius(slashCenter, 4.2, weaponInfused ? 135 : 95);
   damageBuildingsInRadius(slashCenter, 2.8, weaponInfused ? 55 : 32, false, false, weaponInfused ? 'magic' : 'normal');
   destroyTreesInRadius(slashCenter, 3.0);
 }
@@ -1037,6 +1105,7 @@ function attackGun() {
     vfx.spawnExpandingLightningShot(muzzleWorld, target);
     entities.damageEnemiesInRadius(target, 7.5, 165, 'magic');
     if (wildlife) wildlife.damageInRadius(target, 7.5, 165);
+    if (caribbean?.damageShipCrewInRadius) caribbean.damageShipCrewInRadius(target, 7.5, 165);
     damageBuildingsInRadius(target, 5.5, 70, false, false, 'magic');
     destroyTreesInRadius(target, 5.5);
   } else {
@@ -1047,6 +1116,7 @@ function attackGun() {
     vfx.spawnSparks(target, 12, 12, 0xffcc55);
     entities.damageEnemiesInRadius(target, 2.4, 130, 'normal');
     if (wildlife) wildlife.damageInRadius(target, 2.6, 130);
+    if (caribbean?.damageShipCrewInRadius) caribbean.damageShipCrewInRadius(target, 3.2, 130);
     damageBuildingsInRadius(target, 2.4, 38, false, false, 'normal');
     destroyTreesInRadius(target, 2.0);
   }
@@ -1781,10 +1851,20 @@ function animate() {
     const moveF = ((keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0)) + mobileMoveF;
     const moveR = ((keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0)) + mobileMoveR;
     const isMoving = Math.abs(moveF) > 0.08 || Math.abs(moveR) > 0.08;
-    const inWater = !!(
-      (ayutthaya?.isInRiver && ayutthaya.isInRiver(camera.position.x, camera.position.z)) ||
-      (caribbean?.isInOcean && caribbean.isInOcean(camera.position.x, camera.position.z) && !caribbean.isSailingPlayerShip())
-    );
+    // Carry player smoothly when standing on ANY moving ship deck!
+    const shipDeck = (camera.position.x > 115 && caribbean?.getShipDeckInfo && !caribbean.isSailingPlayerShip())
+      ? caribbean.getShipDeckInfo(camera.position.x, camera.position.z)
+      : null;
+    if (shipDeck) {
+      camera.position.x += shipDeck.dx;
+      camera.position.z += shipDeck.dz;
+    }
+
+    const inFloodedCrater = craterWaterPools.find((p) => Math.hypot(camera.position.x - p.x, camera.position.z - p.z) <= p.r);
+    const inRiver = !!(ayutthaya?.isInRiver && ayutthaya.isInRiver(camera.position.x, camera.position.z));
+    const inOcean = !!(caribbean?.isInOcean && caribbean.isInOcean(camera.position.x, camera.position.z) && !caribbean.isSailingPlayerShip());
+    const inWater = !shipDeck && (inRiver || inOcean || !!inFloodedCrater);
+    const activeWaterLevel = inFloodedCrater ? inFloodedCrater.y : (inOcean ? caribbean.seaLevel : (ayutthaya?.waterLevel ?? 0.42));
     if (inWater && isRidingHorse) {
       isRidingHorse = false;
       showToast('🌊 ลงจากม้าเพื่อว่ายน้ำข้ามน้ำ!');
@@ -1835,13 +1915,21 @@ function animate() {
       if (!hitsWall(camera.position.x, nz, camera.position.y)) camera.position.z = nz;
 
       if (inWater) {
-        bobTimer += dt * (isMoving ? 6.5 : 2.5);
-        const swimY = ayutthaya.waterLevel + 0.55 + Math.sin(bobTimer) * 0.08;
-        camera.position.y = THREE.MathUtils.lerp(camera.position.y, swimY, dt * 6);
+        // Full 3D swimming & underwater diving! (Ctrl/Z or look down + W to dive, Space or look up to surface!)
+        const lookDirW = new THREE.Vector3();
+        camera.getWorldDirection(lookDirW);
+        let vySwim = 0;
+        if (keys['Space']) vySwim += 6.5;
+        if (keys['ControlLeft'] || keys['KeyZ']) vySwim -= 6.5;
+        if (Math.abs(moveF) > 0.1) vySwim += lookDirW.y * moveF * 5.2;
+        bobTimer += dt * (isMoving ? 5.5 : 2.2);
+        const minFloorY = getTerrainHeight(camera.position.x, camera.position.z) + 1.0;
+        const maxSurfaceY = activeWaterLevel + 0.58 + Math.sin(bobTimer) * 0.06;
+        camera.position.y = THREE.MathUtils.clamp(camera.position.y + vySwim * dt, minFloorY, maxSurfaceY);
         velocityY = 0;
         isGrounded = true;
-        if (isMoving && Math.random() < 0.12) {
-          vfx.spawnSparks(new THREE.Vector3(camera.position.x, ayutthaya.waterLevel + 0.1, camera.position.z), 2, 3, 0xbfe9ff);
+        if (isMoving && Math.random() < 0.14) {
+          vfx.spawnSparks(new THREE.Vector3(camera.position.x, camera.position.y + 0.3, camera.position.z), 2, 3, 0xbfe9ff);
         }
       } else {
         if (keys['Space'] && isGrounded) { velocityY = isRidingHorse ? 9.2 : 7.8; isGrounded = false; }
@@ -1893,12 +1981,32 @@ function animate() {
     const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
     compassDir.textContent = dirs[Math.round((((Math.atan2(look.x, -look.z) * 180) / Math.PI) + 360) % 360 / 45) % 8];
 
+    // Underwater diving visual tint & deep turquoise fog!
+    const isUnderwater = inWater && camera.position.y < activeWaterLevel;
+    if (underwaterTintEl) underwaterTintEl.classList.toggle('active', isUnderwater);
+    if (isUnderwater) {
+      fog.color.setHex(0x064860);
+      fog.density = 0.032;
+      wasUnderwater = true;
+    } else if (wasUnderwater) {
+      wasUnderwater = false;
+      const p = presets[presetKeys[presetIdx]] || presets.golden;
+      fog.color.setHex(p.fogColor);
+      fog.density = p.fogDensity;
+    }
+
     if (caribbean?.isSailingPlayerShip && caribbean.isSailingPlayerShip()) {
       locationLabel.textContent = '⛵ กำลังแล่นเรือสำเภาหลวงในมหาสมุทรแคริบเบียน!';
+    } else if (shipDeck) {
+      locationLabel.textContent = '🚶 เดินบนดาดฟ้าเรือสำเภา! (เทียบเรือแล้วข้ามไปสู้บนเรืออีกลำได้เลย)';
+    } else if (isUnderwater) {
+      locationLabel.textContent = '🤿 กำลังดำน้ำใต้น้ำ! (Space ขึ้นผิวน้ำ / Ctrl ดำลึกลง)';
     } else if (isFlying && camera.position.y > gY + 6) {
       locationLabel.textContent = '☁️ กำลังลอยตัวเหนือสมรภูมิหอคำ';
     } else if (secretAltarPos && camera.position.distanceTo(secretAltarPos) < 12) {
       locationLabel.textContent = '✨ จุดลับในป่า: แท่นอัญเชิญมหาเทพ (กด B อัญเชิญ 5 เทพ & บินได้!)';
+    } else if (caribbean?.isInOcean && caribbean.isInOcean(camera.position.x, camera.position.z)) {
+      locationLabel.textContent = '🌊 กำลังว่ายน้ำในมหาสมุทรแคริบเบียน';
     } else if (inWater) {
       locationLabel.textContent = '🌊 กำลังว่ายน้ำข้ามแม่น้ำคูเมือง';
     } else if (palace?.devalayaPos && camera.position.distanceTo(palace.devalayaPos) < 8.5) {

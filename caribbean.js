@@ -1,27 +1,40 @@
 import * as THREE from 'three';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { createRealisticWaterMaterial } from './ayutthaya.js?v=13';
 
 // ============================================================================
 // CARIBBEAN OCEAN WORLD (มหาสมุทรแคริบเบียน):
-// - Massive shimmering turquoise sea on the east side (x = 125..620)
-// - Golden shoreline beach & Royal Wooden Harbor Pier (ท่าเรือหลวง)
-// - 3 Tropical Islands (Tortuga Pirate Fort, Port Royal Navy Fort, Treasure Island)
-// - 6 Autonomous Sailing Galleons using REAL Poly Haven dutch_ship_medium!
+// - Massive reflective turquoise sea using animated normal-map ripples
+// - Real Black Pearl (pirate) & Dutch Galleon (navy/player) 3D ship models
+// - Walkable ship decks (walk freely, ride moving ships, board enemy ships!)
+// - Armed deck crewmen on every pirate & navy ship
 // - Dynamic Pirate vs Royal Navy Naval Battles & Coastal Fortress Cannon Duels
-// - Player-Summonable Sailable Royal Flagship (press N / ⛵ เรือ)!
 // ============================================================================
 export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks = {}) {
   const seaLevel = -0.35;
   const shipProto = externalAssets?.models?.ship || null;
   const cannonProto = externalAssets?.models?.cannon || null;
   const barrelProto = externalAssets?.models?.barrel || null;
+  const humanMaleProto = externalAssets?.humanMaleGLTF?.scene || externalAssets?.soldierGLTF?.scene || null;
   const harborPos = new THREE.Vector3(128, 0.8, -30);
 
-  // Fallback galleon silhouette only if external ship GLTF failed
   function makeShipMesh(faction = 'navy') {
     const g = new THREE.Group();
     if (shipProto) {
       const s = shipProto.clone(true);
       s.scale.setScalar(1.0);
+      if (faction === 'pirate') {
+        // Realistic dark-charred "Black Pearl" style Dutch galleon (replaces toy-like blackPearl.glb!)
+        const darkHull = new THREE.Color(0x16141a);
+        const darkSail = new THREE.Color(0x281e22);
+        s.traverse((child) => {
+          if (child.isMesh && child.material) {
+            child.material = child.material.clone();
+            const isSail = /sail|cloth|canvas/i.test(child.name) || /sail|cloth|canvas/i.test(child.material.name || '');
+            child.material.color.lerp(isSail ? darkSail : darkHull, isSail ? 0.65 : 0.72);
+          }
+        });
+      }
       g.add(s);
     } else {
       const hull = new THREE.Mesh(
@@ -53,16 +66,39 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
     return g;
   }
 
-  // 1. Massive Shimmering Turquoise Caribbean Ocean Plane
-  const oceanMat = new THREE.MeshStandardMaterial({
-    color: 0x0ea5c6,
-    emissive: new THREE.Color(0x033c54),
-    emissiveIntensity: 0.35,
-    roughness: 0.16,
-    metalness: 0.48,
-    transparent: true,
-    opacity: 0.9,
-  });
+  // Attach 3 armed crewmen onto the deck of every Pirate & Navy ship!
+  const allCrew = [];
+  function attachShipCrew(shipObj) {
+    if (!humanMaleProto) return;
+    const isPirate = shipObj.faction === 'pirate';
+    const deckOffsets = [[-1.5, 2.95, -4.2], [1.5, 2.95, 0.0], [-1.2, 2.95, 4.2]];
+    deckOffsets.forEach(([ox, oy, oz]) => {
+      const m = SkeletonUtils.clone(humanMaleProto);
+      m.scale.setScalar(1.0);
+      const tint = new THREE.Color(isPirate ? 0x2a1414 : 0x1d4085);
+      m.traverse((c) => {
+        if (c.isMesh) {
+          c.castShadow = false;
+          c.material = c.material.clone();
+          c.material.color.lerp(tint, 0.36);
+        }
+      });
+      m.position.set(ox, oy, oz);
+      shipObj.mesh.add(m);
+      allCrew.push({
+        mesh: m,
+        ship: shipObj,
+        faction: shipObj.faction,
+        hp: 95,
+        alive: true,
+        attackCooldown: 1.0 + Math.random(),
+      });
+    });
+  }
+
+  // 1. Massive Realistic Animated Caribbean Ocean (normal-map ripples + sunlight reflection!)
+  const oceanWater = createRealisticWaterMaterial(0x0ea5c6, 0x033c54, 24, 38);
+  const oceanMat = oceanWater.material;
   const ocean = new THREE.Mesh(new THREE.PlaneGeometry(520, 860, 1, 1), oceanMat);
   ocean.rotation.x = -Math.PI / 2;
   ocean.position.set(378, seaLevel, 0);
@@ -211,7 +247,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
   fleetSpecs.forEach((fs) => {
     const mesh = makeShipMesh(fs.faction);
     scene.add(mesh);
-    ships.push({
+    const shipRec = {
       ...fs,
       mesh,
       hp: 650,
@@ -221,7 +257,11 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
       fireCooldown: 2.5 + Math.random() * 2.5,
       bobPhase: Math.random() * Math.PI * 2,
       curPhase: fs.phase,
-    });
+      dx: 0,
+      dz: 0,
+    };
+    attachShipCrew(shipRec);
+    ships.push(shipRec);
   });
 
   // Active Naval Cannonballs
@@ -279,10 +319,49 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
     }
     if (callbacks.showToast) {
       callbacks.showToast(sailingPlayerShip
-        ? '⛵ ขึ้นพังงาเรือสำเภาหลวงแล้ว! (W/S แล่น / A/D เลี้ยว / คลิกซ้าย ยิงปืนใหญ่)'
-        : 'ลงจากเรือสำเภาหลวงแล้ว');
+        ? '⛵ ขึ้นพังงาเรือสำเภาหลวงแล้ว! (W/S แล่น / A/D เลี้ยว / คลิกซ้าย ยิงปืนใหญ่ / N ลงเดินบนดาดฟ้าเรือ)'
+        : '🚶 ลงเดินบนดาดฟ้าเรือแล้ว! เทียบเรือแล้วกระโดดข้ามไปสู้กับโจรสลัดอีกลำได้เลย!');
     }
     return { boarded: sailingPlayerShip, pos: playerShip.pos.clone() };
+  }
+
+  function getShipDeckInfo(x, z) {
+    const candidates = [];
+    if (playerShip) candidates.push({ mesh: playerShip.mesh, dx: playerShip.dx || 0, dz: playerShip.dz || 0, ship: playerShip });
+    for (let i = 0; i < ships.length; i++) {
+      if (ships[i].alive) candidates.push({ mesh: ships[i].mesh, dx: ships[i].dx || 0, dz: ships[i].dz || 0, ship: ships[i] });
+    }
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      const rx = x - c.mesh.position.x;
+      const rz = z - c.mesh.position.z;
+      const cos = Math.cos(-c.mesh.rotation.y);
+      const sin = Math.sin(-c.mesh.rotation.y);
+      const lx = rx * cos - rz * sin;
+      const lz = rx * sin + rz * cos;
+      if (Math.abs(lx) <= 4.6 && Math.abs(lz) <= 11.2) {
+        return { deckY: c.mesh.position.y + 3.05, dx: c.dx, dz: c.dz, ship: c.ship };
+      }
+    }
+    return null;
+  }
+
+  function damageShipCrewInRadius(center, radius, dmg) {
+    const wp = new THREE.Vector3();
+    allCrew.forEach((cr) => {
+      if (!cr.alive || !cr.ship.alive) return;
+      cr.mesh.getWorldPosition(wp);
+      if (wp.distanceTo(center) <= radius) {
+        cr.hp -= dmg;
+        vfx.spawnBloodSplatter(wp.clone().add(new THREE.Vector3(0, 1.3, 0)), 8);
+        if (cr.hp <= 0) {
+          cr.alive = false;
+          cr.mesh.visible = false;
+          if (callbacks.onKill) callbacks.onKill({ type: 'ship_crew' });
+          if (callbacks.showToast && cr.faction === 'pirate') callbacks.showToast('⚔️🏴‍☠️ สังหารโจรสลัดบนเรือสำเร็จ!');
+        }
+      }
+    });
   }
 
   function firePlayerShipBroadsides() {
@@ -334,19 +413,22 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
     fortresses,
     isInOcean,
     getIslandGroundY,
+    getShipDeckInfo,
+    damageShipCrewInRadius,
     summonOrTogglePlayerShip,
     firePlayerShipBroadsides,
     isSailingPlayerShip: () => sailingPlayerShip,
     getPlayerShipHelmPos: () => playerShip
-      ? new THREE.Vector3(playerShip.pos.x, playerShip.pos.y + 8.5, playerShip.pos.z)
+      ? new THREE.Vector3(playerShip.pos.x, playerShip.pos.y + 6.4, playerShip.pos.z)
       : null,
     update(dt, playerPos, moveF = 0, moveR = 0) {
-      oceanPhase += dt * 1.1;
-      oceanMat.emissiveIntensity = 0.28 + Math.sin(oceanPhase) * 0.1;
+      oceanWater.update(dt);
       battleToastCooldown = Math.max(0, battleToastCooldown - dt);
 
-      // Update Player Flagship sailing
+      // Update Player Flagship sailing & track frame displacement
       if (playerShip) {
+        const oldX = playerShip.pos.x;
+        const oldZ = playerShip.pos.z;
         playerShip.bobPhase += dt * 2.1;
         if (sailingPlayerShip) {
           playerShip.yaw -= moveR * dt * 1.25;
@@ -363,31 +445,56 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
         } else {
           playerShip.speed *= Math.max(0, 1 - dt * 2);
         }
+        playerShip.dx = playerShip.pos.x - oldX;
+        playerShip.dz = playerShip.pos.z - oldZ;
         playerShip.mesh.position.set(playerShip.pos.x, seaLevel + Math.sin(playerShip.bobPhase) * 0.35, playerShip.pos.z);
         playerShip.mesh.rotation.y = playerShip.yaw;
         playerShip.mesh.rotation.z = Math.sin(playerShip.bobPhase * 0.7) * 0.04;
       }
 
-      // Autonomous Galleon Patrol & Naval Battles
+      // Autonomous Galleon Patrol, Frame Delta & Naval Battles
       ships.forEach((s) => {
         if (!s.alive) {
+          s.dx = 0; s.dz = 0;
           s.respawnTimer -= dt;
           if (s.respawnTimer <= 0) {
             s.alive = true;
             s.hp = s.maxHp;
             s.mesh.visible = true;
             s.mesh.rotation.x = 0;
+            allCrew.forEach((cr) => { if (cr.ship === s) { cr.alive = true; cr.hp = 95; cr.mesh.visible = true; } });
           }
           return;
         }
+        const ox = s.mesh.position.x, oz = s.mesh.position.z;
         s.curPhase += dt * (s.speed / 70);
         s.bobPhase += dt * 2.0;
         const nx = s.cx + Math.cos(s.curPhase) * s.rX;
         const nz = s.cz + Math.sin(s.curPhase) * s.rZ;
         const tx = -Math.sin(s.curPhase) * s.rX;
         const tz = Math.cos(s.curPhase) * s.rZ;
+        s.dx = nx - ox;
+        s.dz = nz - oz;
         s.mesh.position.set(nx, seaLevel + Math.sin(s.bobPhase) * 0.38, nz);
         s.mesh.rotation.y = Math.atan2(tx, tz);
+        s.mesh.rotation.z = Math.cos(s.bobPhase * 0.8) * 0.05;
+
+        // Crew on Pirate ships fight player when boarded!
+        if (s.faction === 'pirate' && playerPos.distanceTo(s.mesh.position) < 14) {
+          const wp = new THREE.Vector3();
+          allCrew.forEach((cr) => {
+            if (!cr.alive || cr.ship !== s) return;
+            cr.mesh.getWorldPosition(wp);
+            if (wp.distanceTo(playerPos) < 13) {
+              cr.attackCooldown -= dt;
+              if (cr.attackCooldown <= 0) {
+                cr.attackCooldown = 1.6;
+                vfx.spawnSlashArc(wp.clone().add(new THREE.Vector3(0, 1.2, 0)), s.mesh.rotation.y, 0xff5555);
+                if (callbacks.onPlayerHit) callbacks.onPlayerHit();
+              }
+            }
+          });
+        }
         s.mesh.rotation.z = Math.cos(s.bobPhase * 0.8) * 0.05;
 
         s.fireCooldown -= dt;

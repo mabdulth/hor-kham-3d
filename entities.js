@@ -136,6 +136,7 @@ export class EntityManager {
       a.group.rotation.x = 0;
       a.group.rotation.z = 0;
       if (a.model) { a.model.rotation.x = 0; a.model.rotation.z = 0; }
+      if (a.lblSprite) a.lblSprite.visible = true;
       a.slashState = 0;
       if (!a.isDefendingWall && !a.isRoyalBodyguard && a.group.position.z > -16) {
         const ax = ((idx % 6) - 2.5) * 2.5;
@@ -152,6 +153,7 @@ export class EntityManager {
       v.group.rotation.x = 0;
       v.group.rotation.z = 0;
       if (v.model) { v.model.rotation.x = 0; v.model.rotation.z = 0; }
+      if (v.lblSprite) v.lblSprite.visible = true;
       v.slashState = 0;
       if (v.homePos) v.group.position.copy(v.homePos);
       this._setAnim(v, 'Idle');
@@ -168,6 +170,7 @@ export class EntityManager {
       e.group.rotation.x = 0;
       e.group.rotation.z = 0;
       if (e.model) { e.model.rotation.x = 0; e.model.rotation.z = 0; }
+      if (e.lblSprite) e.lblSprite.visible = true;
       if (e.homePos) e.group.position.copy(e.homePos);
     });
     if (singerRevived && this.cb.onSingerRevived) this.cb.onSingerRevived();
@@ -339,7 +342,40 @@ export class EntityManager {
 
   _createCourtLady(x, z, colorHex = 0xff7eb3, label = '🌸 สตรีฝ่ายใน') {
     let group, model, mixer = null, actions = {};
-    if (this.michelleGLTF) {
+    if (this.humanFemaleGLTF) {
+      group = new THREE.Group();
+      model = SkeletonUtils.clone(this.humanFemaleGLTF.scene);
+      model.scale.setScalar(0.115);
+      // Normalize HVGirl height cleanly to ~1.72m without shifting bind-pose root sky-high
+      const box = new THREE.Box3().setFromObject(model);
+      const sz = new THREE.Vector3();
+      box.getSize(sz);
+      if (sz.y > 0.01) {
+        const s = (1.72 / sz.y) * 0.115;
+        model.scale.setScalar(s);
+        const nb = new THREE.Box3().setFromObject(model);
+        if (Math.abs(nb.min.y) < 0.8) model.position.y -= nb.min.y;
+      }
+      model.traverse((c) => {
+        if (c.isMesh) {
+          c.castShadow = false;
+          c.material = c.material.clone();
+          c.material.color.lerp(new THREE.Color(colorHex), 0.28);
+        }
+      });
+      group.add(model);
+      mixer = new THREE.AnimationMixer(model);
+      // Keep Idle/Walking clips upright and strip Hips.translation drift so feet stay planted
+      const idleClip = this.humanFemaleGLTF.animations.find((a) => /idle/i.test(a.name));
+      const walkClip = this.humanFemaleGLTF.animations.find((a) => /walk/i.test(a.name) && !/back/i.test(a.name));
+      const cleanFemaleClip = (clip) => {
+        const tracks = clip.tracks.filter((tr) => !/Hips\.position$/i.test(tr.name));
+        return new THREE.AnimationClip(clip.name, clip.duration, tracks);
+      };
+      if (idleClip) { actions['Idle'] = mixer.clipAction(cleanFemaleClip(idleClip)); actions['Idle'].play(); }
+      if (walkClip) actions['Walk'] = mixer.clipAction(cleanFemaleClip(walkClip));
+      mixer.update(0.01);
+    } else if (this.michelleGLTF) {
       group = new THREE.Group();
       model = SkeletonUtils.clone(this.michelleGLTF.scene);
       model.scale.setScalar(1.0);
@@ -351,7 +387,6 @@ export class EntityManager {
         }
       });
       group.add(model);
-      // Do NOT play Michelle.glb's Samba dance clip (animations[0]) — keep calm royal posture!
     } else {
       const built = this._createRiggedCharacter({ tintColor: colorHex, weapon: 'none', scale: 0.96 });
       group = built.group;
@@ -653,8 +688,49 @@ export class EntityManager {
     this.ayutthayaData = ayutthayaData;
     this.externalAssets = externalAssets;
     this.baseGLTF = externalAssets?.soldierGLTF || await new GLTFLoader().loadAsync('./assets/Soldier.glb');
+    this.humanMaleGLTF = externalAssets?.humanMaleGLTF || null;
+    this.humanFemaleGLTF = externalAssets?.humanFemaleGLTF || null;
     this.michelleGLTF = externalAssets?.michelleGLTF || null;
     this.rifleModel = externalAssets?.models?.rifle || null;
+
+    // Retarget Soldier.glb's Mixamo animations (Idle/Walk/Run) cleanly onto human_male.glb!
+    // CRITICAL: Soldier.glb's Character node is rotated -90° around X, so raw mixamorig:Hips.quaternion
+    // lies flat (+Z up). Pre-multiply Hips.quaternion by Character's quaternion to keep humans upright!
+    this.retargetedMaleClips = [];
+    if (this.humanMaleGLTF && this.baseGLTF?.animations) {
+      const boneNames = new Set();
+      this.humanMaleGLTF.scene.traverse((n) => { if (n.name) boneNames.add(n.name); });
+      const qRoot = this.baseGLTF.scene.children[0]?.quaternion?.clone()
+        || new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
+      const qTmp = new THREE.Quaternion();
+      this.baseGLTF.animations.forEach((clip) => {
+        if (clip.name === 'TPose') return;
+        const tracks = [];
+        clip.tracks.forEach((tr) => {
+          if (!tr.name.endsWith('.quaternion')) return;
+          const stripped = tr.name.replace(/^mixamorig:?/, '');
+          const nodeName = stripped.split('.')[0];
+          if (boneNames.has(nodeName)) {
+            const c = tr.clone();
+            c.name = stripped;
+            if (nodeName === 'Hips') {
+              for (let i = 0; i < c.values.length; i += 4) {
+                qTmp.set(c.values[i], c.values[i + 1], c.values[i + 2], c.values[i + 3]);
+                qTmp.premultiply(qRoot);
+                c.values[i] = qTmp.x;
+                c.values[i + 1] = qTmp.y;
+                c.values[i + 2] = qTmp.z;
+                c.values[i + 3] = qTmp.w;
+              }
+            }
+            tracks.push(c);
+          }
+        });
+        if (tracks.length > 0) {
+          this.retargetedMaleClips.push(new THREE.AnimationClip(clip.name, clip.duration, tracks));
+        }
+      });
+    }
     this.spawnAll(palaceData);
   }
 
@@ -811,25 +887,28 @@ export class EntityManager {
 
   _createRiggedCharacter(config) {
     const group = new THREE.Group();
-    const model = SkeletonUtils.clone(this.baseGLTF.scene);
+    const useHumanMale = !!(this.humanMaleGLTF && this.retargetedMaleClips?.length > 0);
+    const model = SkeletonUtils.clone(useHumanMale ? this.humanMaleGLTF.scene : this.baseGLTF.scene);
     model.rotation.y = Math.PI;
     const scale = config.scale || 1.08;
     model.scale.setScalar(scale);
 
     const tintColor = new THREE.Color(config.tintColor || 0xffffff);
+    const tintStr = useHumanMale ? Math.min(0.42, config.tintStrength ?? 0.35) : (config.tintStrength ?? 0.65);
     model.traverse((child) => {
       if (child.isMesh) {
         child.castShadow = false;
         child.receiveShadow = true;
         child.material = child.material.clone();
-        child.material.color.lerp(tintColor, config.tintStrength ?? 0.65);
+        child.material.color.lerp(tintColor, tintStr);
       }
     });
     group.add(model);
 
     const mixer = new THREE.AnimationMixer(model);
     const actions = {};
-    this.baseGLTF.animations.forEach((clip) => { actions[clip.name] = mixer.clipAction(clip); });
+    const clipList = useHumanMale ? this.retargetedMaleClips : this.baseGLTF.animations;
+    clipList.forEach((clip) => { actions[clip.name] = mixer.clipAction(clip); });
     if (actions['Idle']) actions['Idle'].play();
 
     let headBone = null, rightHandBone = null, leftHandBone = null, rightArmBone = null;
@@ -842,10 +921,11 @@ export class EntityManager {
       }
     });
 
+    const boneScale = useHumanMale ? 1.0 : 92;
     if (config.hat && headBone) {
       const hg = createHeadgear(config.hat);
-      hg.scale.setScalar(90);
-      hg.position.set(0, 8, 0);
+      hg.scale.setScalar(useHumanMale ? 1.05 : 90);
+      hg.position.set(0, useHumanMale ? 0.08 : 8, 0);
       headBone.add(hg);
     }
 
@@ -869,7 +949,7 @@ export class EntityManager {
         wMesh.rotation.set(Math.PI / 2.4, 0, 0);
       }
       if (wMesh) {
-        wMesh.scale.multiplyScalar(92);
+        wMesh.scale.multiplyScalar(boneScale);
         bone.add(wMesh);
       }
     };
@@ -878,21 +958,23 @@ export class EntityManager {
     if (config.dualSword) attachWeapon(leftHandBone, 'sword');
     if (config.hasShield && leftHandBone) {
       const shield = createDetailedShield(0.95, config.shieldColor || 0x7d1212);
-      shield.scale.multiplyScalar(92);
-      shield.position.set(0, 4, 8);
+      shield.scale.multiplyScalar(boneScale);
+      shield.position.set(0, useHumanMale ? 0.04 : 4, useHumanMale ? 0.08 : 8);
       shield.rotation.set(Math.PI / 2, 0, 0);
       leftHandBone.add(shield);
     }
 
+    let lblSprite = null;
     if (config.label) {
-      const sprite = createNameSprite(config.label, config.labelBg, config.labelColor);
-      sprite.position.y = 2.45 * scale;
-      group.add(sprite);
+      lblSprite = createNameSprite(config.label, config.labelBg, config.labelColor);
+      lblSprite.position.y = 2.45 * scale;
+      group.add(lblSprite);
     }
 
     return {
-      group, model, mixer, actions, currentAnim: 'Idle', rightArmBone,
+      group, model, mixer, actions, currentAnim: 'Idle', rightArmBone, lblSprite,
       hasShield: !!config.hasShield,
+      baseRotY: Math.PI,
       slashState: 0,
       slashHitDone: false,
       slashTarget: null,
@@ -923,11 +1005,11 @@ export class EntityManager {
     const p = ent.slashState;
 
     if (p < 0.45) {
-      ent.model.rotation.y = Math.PI - p * 1.1;
+      ent.model.rotation.y = (ent.baseRotY ?? Math.PI) - p * 1.1;
       if (ent.rightArmBone) ent.rightArmBone.rotation.x = -p * 2.2;
     } else if (p < 1.0) {
       const t = (p - 0.45) / 0.55;
-      ent.model.rotation.y = Math.PI - 0.5 + t * 1.45;
+      ent.model.rotation.y = (ent.baseRotY ?? Math.PI) - 0.5 + t * 1.45;
       if (ent.rightArmBone) ent.rightArmBone.rotation.x = -1.0 + t * 2.1;
 
       if (!ent.slashHitDone && p >= 0.58) {
@@ -965,7 +1047,7 @@ export class EntityManager {
       tintColor: 0xd98a1c, tintStrength: 0.72, hat: 'crown', weapon: 'sword', scale: 1.18,
       label: '👑 เจ้าหลวงหอคำ (กษัตริย์)', labelBg: 'rgba(110,16,12,0.9)', labelColor: '#ffe070',
     });
-    km.group.position.set(0, this.getGroundY(0, -86.5) + 1.4, -86.5);
+    km.group.position.set(0, this.getGroundY(0, -85.4) + 1.22, -85.4);
     this.scene.add(km.group);
     this.king = { type: 'king', isBoss: false, ...km, hp: 340, maxHp: 340, alive: true, speed: 5.0, attackRange: 2.7, attackCooldown: 0, isThroneSquad: true };
     this.enemies.push(this.king);
@@ -1068,10 +1150,14 @@ export class EntityManager {
       }
     });
 
-    // 6. NPC นางขับเสภาร้องเพลงไทย (Killable non-combatant!)
+    // 6. NPC นางขับเสภาร้องเพลงไทย (Killable non-combatant — uses realistic HVGirl human model!)
     const sx = -16, sz = -32;
     let sm;
-    if (this.michelleGLTF) {
+    if (this.humanFemaleGLTF) {
+      const builtLady = this._createCourtLady(sx, sz, 0xf28db8, '🎵 นางขับเสภา (ร้องเพลงไทย)');
+      this.enemies.pop(); // re-push as singer below
+      sm = { group: builtLady.group, model: builtLady.model, mixer: builtLady.mixer, actions: builtLady.actions };
+    } else if (this.michelleGLTF) {
       const group = new THREE.Group();
       const model = SkeletonUtils.clone(this.michelleGLTF.scene);
       model.scale.setScalar(1.08);
@@ -1083,7 +1169,6 @@ export class EntityManager {
         }
       });
       group.add(model);
-      // Do NOT play Michelle.glb's Samba dance clip (animations[0]) — keep poised stance!
       const sprite = createNameSprite('🎵 นางขับเสภา (ร้องเพลงไทย)', 'rgba(95,20,58,0.88)', '#fff0b3');
       sprite.position.y = 2.45;
       group.add(sprite);
@@ -1305,6 +1390,7 @@ export class EntityManager {
     if (enemy.hp <= 0) {
       enemy.alive = false;
       enemy.isHealing = false;
+      if (enemy.lblSprite) enemy.lblSprite.visible = false;
       if (enemy.healAura) {
         enemy.group.remove(enemy.healAura);
         enemy.healAura = null;
@@ -1337,6 +1423,7 @@ export class EntityManager {
     if (ally.hp <= 0) {
       ally.alive = false;
       ally.deathTime = 0;
+      if (ally.lblSprite) ally.lblSprite.visible = false;
       this._setAnim(ally, 'Idle');
       this.vfx.spawnBloodPool(ally.group.position);
       this._notifyAllyCount();
@@ -1350,6 +1437,7 @@ export class EntityManager {
     if (v.hp <= 0) {
       v.alive = false;
       v.deathTime = 0;
+      if (v.lblSprite) v.lblSprite.visible = false;
       this._setAnim(v, 'Idle');
       this.vfx.spawnBloodPool(v.group.position);
       if (this.cb.onKill) this.cb.onKill(v);
@@ -1440,7 +1528,11 @@ export class EntityManager {
       ent.deathTime += dt;
       const t = Math.min(1, ent.deathTime / 0.55);
       ent.group.rotation.x = -t * (Math.PI / 2);
-      ent.group.position.y = Math.max(this.getGroundY(ent.group.position.x, ent.group.position.z) + 0.16, ent.group.position.y - dt * 4.5);
+      const inWater = !!(this.ayutthayaData && this.ayutthayaData.isInRiver(ent.group.position.x, ent.group.position.z));
+      const targetY = inWater
+        ? this.ayutthayaData.waterLevel - 0.55
+        : this.getGroundY(ent.group.position.x, ent.group.position.z) + 0.14;
+      ent.group.position.y = Math.max(targetY, ent.group.position.y - dt * 5.2);
     }
   }
 
