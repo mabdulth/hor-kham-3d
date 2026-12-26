@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { createRealisticWaterMaterial } from './ayutthaya.js?v=14';
+import { createRealisticWaterMaterial } from './ayutthaya.js?v=15';
 
 // ============================================================================
 // CARIBBEAN OCEAN WORLD (มหาสมุทรแคริบเบียน):
@@ -23,8 +23,10 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
     if (shipProto) {
       const s = shipProto.clone(true);
       s.scale.setScalar(1.0);
+      // CRITICAL: dutch_ship_medium.gltf hull length (24.07m) lies along local X, width (6.81m) along Z!
+      // Rotate +90° Y so every ship sails bow-first along local +Z, matching getShipDeckInfo & crew centerline!
+      s.rotation.y = Math.PI / 2;
       if (faction === 'pirate') {
-        // Realistic dark-charred "Black Pearl" style Dutch galleon (replaces toy-like blackPearl.glb!)
         const darkHull = new THREE.Color(0x16141a);
         const darkSail = new THREE.Color(0x281e22);
         s.traverse((child) => {
@@ -234,15 +236,15 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
     scene.add(ig);
   });
 
-  // 4. Six Autonomous Sailing Galleons (3 Pirates vs 3 Royal Navy!)
+  // 4. Six Autonomous Sailing Galleons in OPEN SEA LANES (zero island clipping!)
   const ships = [];
   const fleetSpecs = [
-    { faction: 'pirate', cx: 270, cz: -75, rX: 75, rZ: 55, speed: 11.2, phase: 0 },
-    { faction: 'pirate', cx: 345, cz: -140, rX: 80, rZ: 60, speed: 9.8, phase: 2.1 },
-    { faction: 'pirate', cx: 235, cz: -15, rX: 55, rZ: 85, speed: 10.6, phase: 4.2 },
-    { faction: 'navy', cx: 275, cz: 70, rX: 75, rZ: 55, speed: 10.8, phase: 1.0 },
-    { faction: 'navy', cx: 350, cz: 120, rX: 80, rZ: 60, speed: 9.5, phase: 3.1 },
-    { faction: 'navy', cx: 245, cz: 10, rX: 55, rZ: 85, speed: 10.2, phase: 5.2 },
+    { faction: 'pirate', cx: 205, cz: -85, rX: 32, rZ: 55, speed: 10.6, phase: 0 },
+    { faction: 'pirate', cx: 365, cz: -145, rX: 35, rZ: 55, speed: 9.8, phase: 2.1 },
+    { faction: 'pirate', cx: 225, cz: -25, rX: 28, rZ: 45, speed: 10.4, phase: 4.2 },
+    { faction: 'navy', cx: 210, cz: 80, rX: 32, rZ: 55, speed: 10.4, phase: 1.0 },
+    { faction: 'navy', cx: 370, cz: 135, rX: 35, rZ: 55, speed: 9.6, phase: 3.1 },
+    { faction: 'navy', cx: 235, cz: 20, rX: 28, rZ: 45, speed: 10.0, phase: 5.2 },
   ];
   fleetSpecs.forEach((fs) => {
     const mesh = makeShipMesh(fs.faction);
@@ -253,6 +255,8 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
       hp: 650,
       maxHp: 650,
       alive: true,
+      sinking: false,
+      sinkTimer: 0,
       respawnTimer: 0,
       fireCooldown: 2.5 + Math.random() * 2.5,
       bobPhase: Math.random() * Math.PI * 2,
@@ -263,6 +267,111 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
     attachShipCrew(shipRec);
     ships.push(shipRec);
   });
+
+  // Towering 3D Curling Tsunami Waves (triggered by Surya Chakra, Meteor Storm, Mega Beam, or Ocean Blast!)
+  const tsunamis = [];
+  const tsunamiWallMat = new THREE.MeshStandardMaterial({
+    color: 0x0ea5c6,
+    emissive: 0x03445c,
+    roughness: 0.14,
+    metalness: 0.35,
+    transparent: true,
+    opacity: 0.84,
+    side: THREE.DoubleSide,
+  });
+  const tsunamiFoamMat = new THREE.MeshBasicMaterial({
+    color: 0xe6fbff,
+    transparent: true,
+    opacity: 0.9,
+  });
+
+  function spawnTsunamiWave(origin, dirX = 1, dirZ = 0, power = 1.0) {
+    const len = Math.hypot(dirX, dirZ) || 1;
+    const nx = dirX / len;
+    const nz = dirZ / len;
+    const width = 56 + power * 24;
+    const height = 13 + power * 9;
+
+    const g = new THREE.Group();
+    const wallGeo = new THREE.CylinderGeometry(height * 0.42, height * 0.65, width, 10, 1, true, 0, Math.PI);
+    wallGeo.rotateZ(Math.PI / 2);
+    const wall = new THREE.Mesh(wallGeo, tsunamiWallMat);
+    wall.position.y = height * 0.45;
+    g.add(wall);
+
+    const crestGeo = new THREE.CylinderGeometry(height * 0.18, height * 0.24, width * 1.02, 8);
+    crestGeo.rotateZ(Math.PI / 2);
+    const crest = new THREE.Mesh(crestGeo, tsunamiFoamMat);
+    crest.position.set(0, height * 0.88, height * 0.28);
+    g.add(crest);
+
+    const startX = Math.max(115, origin.x);
+    g.position.set(startX, seaLevel, origin.z);
+    g.rotation.y = Math.atan2(nx, nz);
+    scene.add(g);
+
+    audio.playExplosion?.(true);
+    vfx.spawnSmokePlume(g.position.clone().add(new THREE.Vector3(0, 3, 0)), 8, 5, 6, 0xd8f8ff);
+
+    tsunamis.push({
+      group: g,
+      pos: g.position,
+      dirX: nx,
+      dirZ: nz,
+      width,
+      height,
+      speed: 28 + power * 8,
+      life: 7.5,
+      age: 0,
+      hitSet: new Set(),
+      damage: 460 + power * 420,
+    });
+  }
+
+  function triggerShipSink(s) {
+    if (s.sinking || !s.alive) return;
+    s.sinking = true;
+    s.sinkTimer = 3.5;
+    s.respawnTimer = 26;
+    vfx.spawnExplosion(s.mesh.position.clone().add(new THREE.Vector3(0, 3.5, 0)), 14, true);
+    audio.playExplosion?.(false);
+    audio.playVoice?.('ship_sunk', 10000);
+    allCrew.forEach((cr) => { if (cr.ship === s) { cr.alive = false; cr.mesh.visible = false; } });
+    if (callbacks.onKill) callbacks.onKill({ type: 'ship' });
+    if (callbacks.showToast) {
+      callbacks.showToast(s.faction === 'pirate' ? '🏴‍☠️💥 เรือโจรสลัดกำลังจมลงสู่ก้นมหาสมุทร!' : '⚓💥 เรือราชนาวีกำลังอับปาง!');
+    }
+  }
+
+  function damageShipsInRadius(center, radius, dmg) {
+    let hitAny = false;
+    ships.forEach((s) => {
+      if (!s.alive || s.sinking) return;
+      const dist = s.mesh.position.distanceTo(center);
+      if (dist <= radius + 9.0) {
+        s.hp -= dmg;
+        hitAny = true;
+        vfx.spawnExplosion(s.mesh.position.clone().add(new THREE.Vector3(0, 3.2, 0)), 8, false);
+        if (s.hp <= 0) triggerShipSink(s);
+      }
+    });
+    fortresses.forEach((f) => {
+      if (f.destroyed) return;
+      if (f.worldPos.distanceTo(center) <= radius + 16.0) {
+        f.hp -= dmg;
+        hitAny = true;
+        vfx.spawnExplosion(f.worldPos, 10, false);
+        if (f.hp <= 0) {
+          f.destroyed = true;
+          f.group.visible = false;
+          vfx.spawnExplosion(f.worldPos, 22, true);
+          if (callbacks.showToast) callbacks.showToast(`🏰💥 ป้อมปราการชายทะเล ${f.name} ถูกถล่มราบคาบ!`);
+        }
+      }
+    });
+    damageShipCrewInRadius(center, radius + 4, dmg);
+    return hitAny;
+  }
 
   // Active Naval Cannonballs
   const cannonballs = [];
@@ -415,6 +524,8 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
     getIslandGroundY,
     getShipDeckInfo,
     damageShipCrewInRadius,
+    damageShipsInRadius,
+    spawnTsunamiWave,
     summonOrTogglePlayerShip,
     firePlayerShipBroadsides,
     isSailingPlayerShip: () => sailingPlayerShip,
@@ -452,16 +563,77 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
         playerShip.mesh.rotation.z = Math.sin(playerShip.bobPhase * 0.7) * 0.04;
       }
 
-      // Autonomous Galleon Patrol, Frame Delta & Naval Battles
+      // Update Towering Tsunami Waves
+      for (let i = tsunamis.length - 1; i >= 0; i--) {
+        const w = tsunamis[i];
+        w.age += dt;
+        w.life -= dt;
+        w.pos.x += w.dirX * w.speed * dt;
+        w.pos.z += w.dirZ * w.speed * dt;
+        const fade = w.life < 1.5 ? Math.max(0.05, w.life / 1.5) : 1.0;
+        const rise = Math.min(1.0, w.age / 0.55);
+        w.group.scale.set(1, rise * fade, 1 + Math.sin(w.age * 3.5) * 0.08);
+        if (Math.random() < 0.45) {
+          const sp = w.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * w.width * 0.5, 2.5, (Math.random() - 0.5) * 8));
+          vfx.spawnSmokePlume(sp, 2, 3.0, 3.6, 0xe0faff);
+        }
+        ships.forEach((s) => {
+          if (!s.alive || s.sinking || w.hitSet.has(s)) return;
+          if (s.mesh.position.distanceTo(w.pos) < w.width * 0.55) {
+            w.hitSet.add(s);
+            s.hp -= w.damage;
+            s.mesh.rotation.z += 0.35;
+            vfx.spawnSmokePlume(s.mesh.position.clone().add(new THREE.Vector3(0, 3, 0)), 6, 4, 5, 0xdff8ff);
+            if (s.hp <= 0) triggerShipSink(s);
+          }
+        });
+        fortresses.forEach((f) => {
+          if (f.destroyed || w.hitSet.has(f)) return;
+          if (f.worldPos.distanceTo(w.pos) < w.width * 0.55 + 10) {
+            w.hitSet.add(f);
+            f.hp -= w.damage * 1.1;
+            if (f.hp <= 0) {
+              f.destroyed = true;
+              f.group.visible = false;
+              vfx.spawnExplosion(f.worldPos, 22, true);
+              if (callbacks.showToast) callbacks.showToast(`🌊💥 คลื่นสึนามิซัดป้อมปราการ ${f.name} พังทลาย!`);
+            }
+          }
+        });
+        if (w.life <= 0 || w.pos.x > 640 || Math.abs(w.pos.z) > 460) {
+          scene.remove(w.group);
+          tsunamis.splice(i, 1);
+        }
+      }
+
+      // Autonomous Galleon Patrol, Realistic Sinking Sequence & Naval Battles
       ships.forEach((s) => {
+        if (s.sinking) {
+          s.dx = 0; s.dz = 0;
+          s.sinkTimer -= dt;
+          s.mesh.position.y -= dt * 3.8;
+          s.mesh.rotation.x += dt * 0.16;
+          s.mesh.rotation.z += dt * 0.24;
+          if (Math.random() < 0.28) {
+            vfx.spawnSmokePlume(s.mesh.position.clone().add(new THREE.Vector3(0, 2.5, 0)), 2, 2.2, 3.2, 0x333333);
+          }
+          if (s.sinkTimer <= 0) {
+            s.sinking = false;
+            s.alive = false;
+            s.mesh.visible = false;
+          }
+          return;
+        }
         if (!s.alive) {
           s.dx = 0; s.dz = 0;
           s.respawnTimer -= dt;
           if (s.respawnTimer <= 0) {
             s.alive = true;
+            s.sinking = false;
             s.hp = s.maxHp;
             s.mesh.visible = true;
             s.mesh.rotation.x = 0;
+            s.mesh.rotation.z = 0;
             allCrew.forEach((cr) => { if (cr.ship === s) { cr.alive = true; cr.hp = 95; cr.mesh.visible = true; } });
           }
           return;
@@ -540,14 +712,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
             vfx.spawnExplosion(cb.mesh.position, 6, false);
             hit = true;
             if (s.hp <= 0) {
-              s.alive = false;
-              s.mesh.visible = false;
-              s.respawnTimer = 26;
-              vfx.spawnExplosion(s.mesh.position, 14, true);
-              if (callbacks.onKill) callbacks.onKill({ type: 'ship' });
-              if (callbacks.showToast) {
-                callbacks.showToast(s.faction === 'pirate' ? '🏴‍☠️💥 จมเรือโจรสลัดสำเร็จ!' : '⚓💥 เรือราชนาวีถูกจมลงสู่ก้นทะเล!');
-              }
+              triggerShipSink(s);
             }
           }
         });

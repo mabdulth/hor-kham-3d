@@ -56,6 +56,7 @@ export async function loadAllExternalAssets() {
     soldierGLTF,
     humanMaleGLTF,
     humanFemaleGLTF,
+    asianWarriorGLTF,
     michelleGLTF,
     cannonGLTF,
     rifleGLTF,
@@ -68,6 +69,7 @@ export async function loadAllExternalAssets() {
     vaseGLTF,
     lanternGLTF,
     barrelGLTF,
+    brassDeityGLTF,
     texCobble,
     texRoof,
     texPlaster,
@@ -80,6 +82,7 @@ export async function loadAllExternalAssets() {
     safeGLTF('./assets/Soldier.glb'),
     safeGLTF('./assets/human_male.glb'),
     safeGLTF('./assets/human_female.glb'),
+    safeGLTF('./assets/asian_warrior.glb'),
     safeGLTF('./assets/Michelle.glb'),
     safeGLTF('./assets/cannon_01/cannon_01.gltf'),
     safeGLTF('./assets/bolt_action_rifle_7_62/bolt_action_rifle_7_62.gltf'),
@@ -92,6 +95,7 @@ export async function loadAllExternalAssets() {
     safeGLTF('./assets/brass_vase_01/brass_vase_01.gltf'),
     safeGLTF('./assets/brass_diya_lantern/brass_diya_lantern.gltf'),
     safeGLTF('./assets/Barrel_01/Barrel_01.gltf'),
+    safeGLTF('./assets/brass_deity/gothic_statue.gltf'),
     loadTex('./assets/textures/cobblestone_02_diff.jpg', 20, 20, true),
     loadTex('./assets/textures/clay_roof_tiles_02_diff.jpg', 4, 3, true),
     loadTex('./assets/textures/clay_plaster_diff.jpg', 6, 2, true),
@@ -107,10 +111,26 @@ export async function loadAllExternalAssets() {
     texSpark.wrapT = THREE.ClampToEdgeWrapping;
   }
 
+  let brassDeity = null;
+  if (brassDeityGLTF) {
+    brassDeity = normalizeScene(brassDeityGLTF.scene, 4.1);
+    // Transform CC0 sculpted statue into gleaming antique golden brass deity!
+    brassDeity.traverse((c) => {
+      if (c.isMesh && c.material) {
+        c.material = c.material.clone();
+        c.material.color.setHex(0xe5b94c);
+        c.material.metalness = 0.88;
+        c.material.roughness = 0.24;
+        c.material.emissive?.setHex(0x281800);
+      }
+    });
+  }
+
   return {
     soldierGLTF,
     humanMaleGLTF,
     humanFemaleGLTF,
+    asianWarriorGLTF,
     michelleGLTF,
     models: {
       cannon: cannonGLTF ? normalizeScene(cannonGLTF.scene, 1.65) : null,
@@ -124,6 +144,7 @@ export async function loadAllExternalAssets() {
       vase: vaseGLTF ? normalizeScene(vaseGLTF.scene, 0.85) : null,
       lantern: lanternGLTF ? normalizeScene(lanternGLTF.scene, 0.45) : null,
       barrel: barrelGLTF ? normalizeScene(barrelGLTF.scene, 1.05) : null,
+      brassDeity,
     },
     textures: {
       cobble: texCobble,

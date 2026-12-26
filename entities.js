@@ -50,6 +50,29 @@ function createNameSprite(text, bgColor = 'rgba(20,8,8,0.72)', textColor = '#ffe
 const goldMat = new THREE.MeshStandardMaterial({ color: 0xe8b948, roughness: 0.24, metalness: 0.88 });
 const rubyMat = new THREE.MeshStandardMaterial({ color: 0x9e1820, roughness: 0.32, metalness: 0.55 });
 
+let _contactShadowTex = null;
+function createContactShadowMesh(scale = 1.0) {
+  if (!_contactShadowTex) {
+    const cv = document.createElement('canvas');
+    cv.width = 64; cv.height = 64;
+    const ctx = cv.getContext('2d');
+    const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(0,0,0,0.48)');
+    grad.addColorStop(0.6, 'rgba(0,0,0,0.22)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+    _contactShadowTex = new THREE.CanvasTexture(cv);
+  }
+  const m = new THREE.Mesh(
+    new THREE.CircleGeometry(0.58 * scale, 10),
+    new THREE.MeshBasicMaterial({ map: _contactShadowTex, transparent: true, depthWrite: false })
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.03;
+  return m;
+}
+
 export function attachThaiWarriorArmor(model, opts = {}) {
   const { roleColor = 0x7d1414, isRoyal = false, isDeity = false, isVillager = false } = opts;
   if (isVillager) return;
@@ -188,6 +211,7 @@ export class EntityManager {
     this.throneMode = false;
     this.executionSeq = null;
     this.kingExecuted = false;
+    this.kingSpared = false;
     this.purgeOrderActive = false;
     this.invasionScheduled = false;
     this.invasionActive = false;
@@ -568,6 +592,7 @@ export class EntityManager {
     group.add(lbl);
 
     const y = this.getGroundY(x, z);
+    group.add(createContactShadowMesh(0.95));
     group.position.set(x, y, z);
     this.scene.add(group);
 
@@ -696,6 +721,8 @@ export class EntityManager {
         this.enemies = this.enemies.filter((e) => !defectors.includes(e));
         defectors.forEach((d) => {
           d.role = d.type === 'purohit' ? 'wizard' : (d.type === 'archer' ? 'gunner' : 'warrior');
+          d.isPurohit = d.type === 'purohit';
+          d.reviveCooldown = 6.0;
           d.speed = 6.8;
           d.cooldown = 0.5;
           d.isWallUnit = false;
@@ -871,6 +898,7 @@ export class EntityManager {
     this.baseGLTF = externalAssets?.soldierGLTF || await new GLTFLoader().loadAsync('./assets/Soldier.glb');
     this.humanMaleGLTF = externalAssets?.humanMaleGLTF || null;
     this.humanFemaleGLTF = externalAssets?.humanFemaleGLTF || null;
+    this.asianWarriorGLTF = externalAssets?.asianWarriorGLTF || null;
     this.michelleGLTF = externalAssets?.michelleGLTF || null;
     this.rifleModel = externalAssets?.models?.rifle || null;
 
@@ -1070,10 +1098,59 @@ export class EntityManager {
 
   _createRiggedCharacter(config) {
     const group = new THREE.Group();
+    const scale = config.scale || 1.08;
+    // Use full-body sculpted MIT Asian warrior GLB for elite sword commanders (ทหารดาบคู่หลวง / ขุนพลองครักษ์)!
+    const useAsianWarrior = !!(config.useAsianWarrior && this.asianWarriorGLTF);
+    if (useAsianWarrior) {
+      const model = SkeletonUtils.clone(this.asianWarriorGLTF.scene);
+      const box = new THREE.Box3().setFromObject(model);
+      const sz = new THREE.Vector3();
+      box.getSize(sz);
+      const norm = sz.y > 0.01 ? (1.92 * scale) / sz.y : 0.009;
+      model.scale.setScalar(norm);
+      const nb = new THREE.Box3().setFromObject(model);
+      model.position.y -= nb.min.y;
+      const tintColor = new THREE.Color(config.tintColor || 0x8a0f0f);
+      model.traverse((c) => {
+        if (c.isMesh && c.material) {
+          c.castShadow = false;
+          c.receiveShadow = true;
+          c.material = c.material.clone();
+          c.material.color.lerp(tintColor, 0.35);
+        }
+      });
+      group.add(model);
+      group.add(createContactShadowMesh(scale));
+      const mixer = new THREE.AnimationMixer(model);
+      const actions = {};
+      const pick = (re) => this.asianWarriorGLTF.animations.find((a) => re.test(a.name));
+      const idleClip = pick(/Breathe|Rest|Ready/i) || this.asianWarriorGLTF.animations[0];
+      const walkClip = pick(/^Walk$/i) || idleClip;
+      const runClip = pick(/^Run$/i) || walkClip;
+      if (idleClip) { actions['Idle'] = mixer.clipAction(idleClip); actions['Idle'].play(); }
+      if (walkClip) actions['Walk'] = mixer.clipAction(walkClip);
+      if (runClip) actions['Run'] = mixer.clipAction(runClip);
+
+      const lblText = config.label || '';
+      const isImportantNameplate = /เจ้าหลวง|พระนาง|จันทรเทวี|อรชุน|กรรณะ|อัศวัตถามา|ภีษมะ|สุริยเทพ|อินทรเทพ|มหาเทพ|นารายัน|พรหม|นางขับเสภา|พลช้างศึก|แพทย์หลวง/.test(lblText);
+      let lblSprite = null, lblBaseScale = null;
+      if (config.label) {
+        lblSprite = createNameSprite(config.label, config.labelBg, config.labelColor);
+        lblSprite.position.y = 2.45 * scale;
+        lblBaseScale = lblSprite.scale.clone();
+        lblSprite.visible = this.nameplateMode === 'all' || (this.nameplateMode === 'important' && isImportantNameplate);
+        lblSprite.scale.set(lblBaseScale.x * this.nameplateScale, lblBaseScale.y * this.nameplateScale, 1);
+        group.add(lblSprite);
+      }
+      return {
+        group, model, mixer, actions, currentAnim: 'Idle', rightArmBone: null, lblSprite, lblBaseScale,
+        isImportantNameplate, hasShield: !!config.hasShield, baseRotY: 0, slashState: 0, slashHitDone: false, slashTarget: null,
+      };
+    }
+
     const useHumanMale = !!(this.humanMaleGLTF && this.retargetedMaleClips?.length > 0);
     const model = SkeletonUtils.clone(useHumanMale ? this.humanMaleGLTF.scene : this.baseGLTF.scene);
     model.rotation.y = Math.PI;
-    const scale = config.scale || 1.08;
     model.scale.setScalar(scale);
 
     const tintColor = new THREE.Color(config.tintColor || 0xffffff);
@@ -1104,6 +1181,7 @@ export class EntityManager {
       });
     }
     group.add(model);
+    group.add(createContactShadowMesh(scale));
 
     const mixer = new THREE.AnimationMixer(model);
     const actions = {};
@@ -1261,10 +1339,11 @@ export class EntityManager {
     this.king = { type: 'king', isBoss: false, ...km, hp: 340, maxHp: 340, alive: true, speed: 5.0, attackRange: 2.7, attackCooldown: 0, isThroneSquad: true };
     this.enemies.push(this.king);
 
-    // ทหารดาบคู่
+    // ทหารดาบคู่ (Uses full-body sculpted MIT Asian warrior GLB!)
     [[-3.8, -83.5], [3.8, -83.5]].forEach(([x, z]) => {
       const dm = this._createRiggedCharacter({
-        tintColor: 0x8a0f0f, tintStrength: 0.75, hat: 'headband', weapon: 'sword', dualSword: true, scale: 1.12,
+        useAsianWarrior: true,
+        tintColor: 0x8a0f0f, tintStrength: 0.75, hat: 'headband', weapon: 'sword', dualSword: true, scale: 1.06,
         label: '⚔️⚔️ ทหารดาบคู่หลวง', labelBg: 'rgba(115,12,12,0.88)', labelColor: '#ffcf66',
       });
       dm.group.position.set(x, this.getGroundY(x, z), z);
@@ -1428,21 +1507,30 @@ export class EntityManager {
       { role: 'warrior', label: '🛡️ ทหารโล่โบราณ', tintColor: 0x15407a, hat: 'headband', weapon: 'sword', hasShield: true, shieldColor: 0x1d4e9e, offset: [2.5, 4.5] },
       { role: 'warrior', label: '⚔️ นักรบโบราณ', tintColor: 0x1d4e9e, hat: 'headband', weapon: 'sword', offset: [-3, 6] },
       { role: 'warrior', label: '⚔️ นักรบโบราณ', tintColor: 0x1d4e9e, hat: 'headband', weapon: 'sword', offset: [3, 6] },
-      { role: 'warrior', label: '⚔️ ขุนพลองครักษ์', tintColor: 0x163d7d, hat: 'headband', weapon: 'sword', isRoyalBodyguard: true, offset: [2.8, 3.2] },
+      { role: 'warrior', label: '⚔️ ขุนพลองครักษ์', tintColor: 0x163d7d, hat: 'headband', weapon: 'sword', isRoyalBodyguard: true, useAsianWarrior: true, offset: [2.8, 3.2] },
+      { role: 'doctor', label: '🩺 แพทย์หลวง', tintColor: 0x1e8050, hat: 'lompok', weapon: 'staff', homeFixed: [26, -30], offset: [26, -74] },
+      { role: 'doctor', label: '🩺 แพทย์หลวง', tintColor: 0x1e8050, hat: 'lompok', weapon: 'none', homeFixed: [30, -30], offset: [30, -74] },
+      { role: 'doctor', label: '🩺 หมอหลวงประจำวัง', tintColor: 0x268a5c, hat: 'lompok', weapon: 'none', homeFixed: [28, -34], offset: [28, -78] },
     ];
     allySpecs.forEach((ac) => {
       const m = this._createRiggedCharacter({
+        useAsianWarrior: !!ac.useAsianWarrior,
         tintColor: ac.tintColor, tintStrength: 0.72, hat: ac.hat, weapon: ac.weapon,
         hasShield: !!ac.hasShield, shieldColor: ac.shieldColor,
-        label: ac.label, labelBg: 'rgba(14,42,78,0.82)', labelColor: '#9be7ff',
+        label: ac.label, labelBg: ac.role === 'doctor' ? 'rgba(14,72,46,0.88)' : 'rgba(14,42,78,0.82)',
+        labelColor: ac.role === 'doctor' ? '#9bf5c8' : '#9be7ff',
       });
-      const ax = ac.offset[0], az = 44 + ac.offset[1];
+      const ax = ac.homeFixed ? ac.homeFixed[0] : ac.offset[0];
+      const az = ac.homeFixed ? ac.homeFixed[1] : (44 + ac.offset[1]);
       m.group.position.set(ax, this.getGroundY(ax, az), az);
       this.scene.add(m.group);
       this.allies.push({
         role: ac.role, label: ac.label, ...m,
         isRoyalBodyguard: !!ac.isRoyalBodyguard,
-        hp: ac.hasShield ? 165 : 115, alive: true, deathTime: 0,
+        homePos: ac.homeFixed ? new THREE.Vector3(ax, this.getGroundY(ax, az), az) : null,
+        hp: ac.hasShield ? 165 : (ac.role === 'doctor' ? 140 : 115),
+        maxHp: ac.hasShield ? 165 : (ac.role === 'doctor' ? 140 : 115),
+        alive: true, deathTime: 0, healCooldown: 0, reviveCooldown: 5.0,
         offset: ac.offset, speed: ac.role === 'warrior' ? 7.2 : 6.2, cooldown: Math.random(),
       });
     });
@@ -1745,6 +1833,46 @@ export class EntityManager {
     }
   }
 
+  resolveKingJudgment(choice) {
+    const seq = this.executionSeq;
+    const floorY = this.getGroundY(0, -80);
+    if (choice === 'spare' && this.king && this.king.alive) {
+      this.kingSpared = true;
+      this.king.isThroneSquad = false;
+      this.king.model.rotation.x = 0.28;
+      this.king.model.rotation.z = 0;
+      this.king.role = 'warrior';
+      this.king.hp = 650;
+      this.king.maxHp = 650;
+      this.king.offset = [0, 5.5];
+      this.king.speed = 7.0;
+      this.king.cooldown = 0.5;
+      this.enemies = this.enemies.filter((e) => e !== this.king);
+      this.allies.push(this.king);
+      this._notifyAllyCount();
+      this.audio.playVoice?.('king_spared', 15000);
+      this.vfx.spawnSparks(this.king.group.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 22, 8, 0xffd252);
+      if (this.cb.showToast) this.cb.showToast('👑 เจ้าหลวงยอมสวามิภักดิ์! บัดนี้เป็นขุนพลผู้ภักดีเคียงข้างท่านแล้ว!');
+      if (seq) {
+        seq.phase = 'KNEEL_AFTER';
+        seq.timer = 0;
+        if (seq.exec1?.rightArmBone) seq.exec1.rightArmBone.rotation.x = 0;
+      }
+    } else {
+      this.audio.playVoice?.('king_defiant', 15000);
+      if (this.cb.showToast) this.cb.showToast('⚔️ เจ้าหลวงยอมตายอย่างสมศักดิ์ศรี! สำเร็จโทษบัดเดี๋ยวนี้!');
+      if (seq) {
+        seq.phase = 'CONDEMN';
+        seq.timer = 0.8;
+      } else if (this.king && this.king.alive) {
+        this.damageEnemy(this.king, 99999);
+      }
+    }
+    if (this.king && this.king.alive) {
+      this.king.group.position.y = Math.max(floorY - 0.58, this.king.group.position.y);
+    }
+  }
+
   _updateExecutionSequence(dt) {
     const seq = this.executionSeq;
     if (!seq) return;
@@ -1819,12 +1947,12 @@ export class EntityManager {
           this._setAnim(exec2, 'Walk');
         }
       } else {
-        // Reached execution spot!
-        seq.phase = 'CONDEMN';
+        // Reached judgment spot — pause and let the player decide: SPARE (vassal) or EXECUTE!
+        seq.phase = 'AWAIT_CHOICE';
         seq.timer = 0;
         this.king.group.position.set(execSpot.x, floorY - 0.58, execSpot.z);
         this.king.group.lookAt(0, floorY - 0.58, -86.5);
-        this.king.model.rotation.x = 0.82;
+        this.king.model.rotation.x = 0.72;
         this.king.model.rotation.z = 0;
         this._setAnim(this.king, 'Idle');
 
@@ -1839,8 +1967,16 @@ export class EntityManager {
           this._setAnim(exec1, 'Idle');
           if (exec1.rightArmBone) exec1.rightArmBone.rotation.x = -2.3;
         }
-        if (this.cb.showToast) this.cb.showToast('⚔️ สำเร็จโทษประหารเจ้าหลวงหอคำ!');
+        this.audio.playVoice?.('king_surrender', 15000);
+        if (this.cb.onKingJudgmentPrompt) {
+          this.cb.onKingJudgmentPrompt();
+        } else {
+          seq.phase = 'CONDEMN';
+        }
       }
+    } else if (seq.phase === 'AWAIT_CHOICE') {
+      if (exec1 && exec1.rightArmBone) exec1.rightArmBone.rotation.x = -2.3;
+      // Waiting for player decision via resolveKingJudgment('spare' | 'execute')!
     } else if (seq.phase === 'CONDEMN') {
       if (exec1 && exec1.rightArmBone) exec1.rightArmBone.rotation.x = -2.3;
       if (seq.timer >= 1.3) {
@@ -2179,6 +2315,15 @@ export class EntityManager {
           e.group.position.set(3.3, this.getGroundY(0, -80) + 0.92, -86.2);
           e.group.rotation.y = 0;
           e.model.rotation.x = 0;
+          return;
+        }
+        // STRICT ROYAL COURT ETIQUETTE inside Hor Kham throne hall:
+        // Court ladies stay seated/kneeling gracefully in formal posture (หมอบเฝ้า), NEVER wandering aimlessly!
+        if (e.homePos && e.homePos.z < -66 && Math.abs(e.homePos.x) < 16) {
+          e.group.position.set(e.homePos.x, this.getGroundY(e.homePos.x, e.homePos.z) - 0.52, e.homePos.z);
+          e.group.lookAt(0, e.group.position.y, -86.5);
+          e.model.rotation.x = 0.34;
+          this._setAnim(e, 'Idle');
           return;
         }
         if (distToPlayer < 6.0) {
@@ -2532,12 +2677,80 @@ export class EntityManager {
       }
     });
 
-    // 4. MORTAL ALLIES & IMMORTAL SUPREME DEITIES UPDATE
+    // 4. MORTAL ALLIES, ROYAL PHYSICIANS, PUROHIT RESURRECTION & IMMORTAL SUPREME DEITIES UPDATE
     this.allies.forEach((a) => {
       if (!a.alive) return;
       if (a.group.position.distanceTo(playerPos) < 110 && a.mixer) a.mixer.update(dt);
       this._updateMeleeSlash(a, dt);
       a.cooldown = Math.max(0, a.cooldown - dt);
+
+      // Royal Physicians (แพทย์หลวง) heal wounded allies, villagers & court ladies!
+      if (a.role === 'doctor') {
+        a.healCooldown = Math.max(0, (a.healCooldown || 0) - dt);
+        let patient = null, bestD = 38;
+        this.allies.forEach((o) => {
+          if (o.alive && !o.isDeity && o.hp < (o.maxHp || 115)) {
+            const d = a.group.position.distanceTo(o.group.position);
+            if (d < bestD) { bestD = d; patient = o; }
+          }
+        });
+        this.villagers.forEach((v) => {
+          if (v.alive && v.hp < 50) {
+            const d = a.group.position.distanceTo(v.group.position);
+            if (d < bestD) { bestD = d; patient = v; }
+          }
+        });
+        if (patient) {
+          const dx = patient.group.position.x - a.group.position.x;
+          const dz = patient.group.position.z - a.group.position.z;
+          a.group.rotation.y = Math.atan2(dx, dz);
+          if (bestD > 2.8) {
+            this._setAnim(a, 'Run');
+            this._moveEntitySafe(a, dx, dz, 6.2, dt, 0.55);
+          } else {
+            this._setAnim(a, 'Idle');
+            if (a.healCooldown <= 0) {
+              a.healCooldown = 3.2;
+              patient.hp = Math.min(patient.maxHp || 115, patient.hp + 48);
+              this.vfx.spawnSparks(patient.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 10, 5, 0x4dff9b);
+              this.audio.playVoice?.('doctor_heal', 22000);
+            }
+          }
+        } else if (a.homePos && a.group.position.distanceTo(a.homePos) > 2.5) {
+          const dx = a.homePos.x - a.group.position.x;
+          const dz = a.homePos.z - a.group.position.z;
+          a.group.rotation.y = Math.atan2(dx, dz);
+          this._setAnim(a, 'Walk');
+          this._moveEntitySafe(a, dx, dz, 3.8, dt, 0.55);
+        } else {
+          this._setAnim(a, 'Idle');
+        }
+        return;
+      }
+
+      // Defected Purohit (ปุโรหิตหลวง) can resurrect fallen allied soldiers!
+      if (a.isPurohit) {
+        a.reviveCooldown = Math.max(0, (a.reviveCooldown || 0) - dt);
+        if (a.reviveCooldown <= 0) {
+          const deadAlly = this.allies.find((o) => !o.alive && !o.isDeity && a.group.position.distanceTo(o.group.position) < 32);
+          if (deadAlly) {
+            a.reviveCooldown = 14.0;
+            deadAlly.alive = true;
+            deadAlly.hp = deadAlly.maxHp || 115;
+            deadAlly.deathTime = 0;
+            deadAlly.group.rotation.x = 0;
+            deadAlly.group.rotation.z = 0;
+            if (deadAlly.model) { deadAlly.model.rotation.x = 0; deadAlly.model.rotation.z = 0; }
+            if (deadAlly.lblSprite && (this.nameplateMode === 'all' || deadAlly.isImportantNameplate)) deadAlly.lblSprite.visible = true;
+            this.vfx.spawnSparks(deadAlly.group.position.clone().add(new THREE.Vector3(0, 1.4, 0)), 18, 9, 0xe879f9);
+            this.vfx.spawnBranchingLightning(deadAlly.group.position.clone());
+            this.audio.playVoice?.('purohit_revive', 16000);
+            this._notifyAllyCount();
+            if (this.cb.showToast) this.cb.showToast(`🔮✨ ปุโรหิตหลวงร่ายมนต์ชุบชีวิต ${deadAlly.label || 'ทหารกล้า'} คืนชีพแล้ว!`);
+            return;
+          }
+        }
+      }
 
       // 5 Allied Supreme Deities (Hovering, Immortal, World-Destroying Powers & Ascension Finale!)
       if (a.isDeity) {

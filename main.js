@@ -1,18 +1,19 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { GameAudio } from './audio.js?v=14';
-import { buildGrandHorKhamComplex } from './buildings.js?v=14';
-import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=14';
+import { GameAudio } from './audio.js?v=15';
+import { buildGrandHorKhamComplex } from './buildings.js?v=15';
+import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=15';
 import { WildlifeManager } from './wildlife.js';
-import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=14';
-import { buildCaribbeanWorld } from './caribbean.js?v=14';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=15';
+import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=15';
+import { buildCaribbeanWorld } from './caribbean.js?v=15';
 import { buildHorseMesh } from './mounts.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { VFXManager } from './vfx.js?v=14';
+import { VFXManager } from './vfx.js?v=15';
 import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
-import { loadAllExternalAssets } from './assets_loader.js?v=14';
-import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=14';
+import { loadAllExternalAssets } from './assets_loader.js?v=15';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=15';
 
 // ============================================================================
 // 1. FALLBACK PROCEDURAL TEXTURES
@@ -101,6 +102,27 @@ scene.add(sunLight);
 
 const hemiLight = new THREE.HemisphereLight(0xffdfb0, 0x2c3b22, 0.9);
 scene.add(hemiLight);
+
+// AAA Shadowless Cool-Sky Rim Light for crisp 3D silhouette separation (zero FPS cost!)
+const rimLight = new THREE.DirectionalLight(0x90c2ff, 0.72);
+rimLight.position.set(-85, 62, 110);
+scene.add(rimLight);
+
+// Lightweight Floating Golden Sun-Dust / Incense Motes (1 draw call!)
+const dustCount = 180;
+const dustPos = new Float32Array(dustCount * 3);
+for (let i = 0; i < dustCount; i++) {
+  dustPos[i * 3] = (Math.random() - 0.5) * 90;
+  dustPos[i * 3 + 1] = 1.5 + Math.random() * 14;
+  dustPos[i * 3 + 2] = -95 + Math.random() * 140;
+}
+const dustGeo = new THREE.BufferGeometry();
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+const sunDustPoints = new THREE.Points(
+  dustGeo,
+  new THREE.PointsMaterial({ color: 0xffe49e, size: 0.22, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending })
+);
+scene.add(sunDustPoints);
 
 const flashlight = new THREE.SpotLight(0xfff4d6, 0, 58, Math.PI / 5.5, 0.45, 1.4);
 camera.add(flashlight);
@@ -251,6 +273,7 @@ function createTerrainCrater(center, radius = 7.5, depth = 2.2) {
 // ============================================================================
 let palace = null;
 let ayutthaya = null;
+let ayutthayaLife = null;
 let caribbean = null;
 let entities = null;
 let wildlife = null;
@@ -678,6 +701,9 @@ async function initWorld() {
     if (h.colliders) h.colliders.forEach((c) => palace.colliders.push(c));
   });
 
+  // Build Living Ayutthaya Island Community (Market, Food Stalls, Rice Paddies, Boats, Temple & Monks, Village Clinic!)
+  ayutthayaLife = buildAyutthayaLivingWorld(scene, palace.mats, externalAssets, getTerrainHeight, ayutthaya);
+
   // Build Caribbean Ocean, Islands, Sea Fortresses, Pirate & Navy Fleets & Summonable Ship!
   caribbean = buildCaribbeanWorld(scene, externalAssets, vfx, audio, {
     showToast,
@@ -825,6 +851,11 @@ async function initWorld() {
         scene.add(playerHorse.group);
       }
       showToast('✨ เมืองได้รับการฟื้นฟูทั้งหมด! ปลดล็อก 🏹 ธนูหลวง (กด 5) และ 🐎 ม้าทรงเจ้าหลวง (กด X)');
+    },
+    onKingJudgmentPrompt: () => {
+      if (controls.isLocked) controls.unlock();
+      const modal = document.getElementById('king-choice-modal');
+      if (modal) modal.classList.remove('hidden');
     },
     onSingerKilled: () => {
       singerAliveForBgm = false;
@@ -1145,7 +1176,7 @@ function attackGun() {
     vfx.spawnExpandingLightningShot(muzzleWorld, target);
     entities.damageEnemiesInRadius(target, 7.5, 165, 'magic');
     if (wildlife) wildlife.damageInRadius(target, 7.5, 165);
-    if (caribbean?.damageShipCrewInRadius) caribbean.damageShipCrewInRadius(target, 7.5, 165);
+    if (caribbean?.damageShipsInRadius) caribbean.damageShipsInRadius(target, 7.5, 220);
     damageBuildingsInRadius(target, 5.5, 70, false, false, 'magic');
     destroyTreesInRadius(target, 5.5);
   } else {
@@ -1188,7 +1219,14 @@ function fireMegaLightningBeamNow() {
         vfx.spawnPersistentFirePatch(groundPt, 2.2, 7.0);
         vfx.spawnExplosion(groundPt, 10, false);
       }
+      if (caribbean?.damageShipsInRadius) caribbean.damageShipsInRadius(groundPt, 18, 520);
     }
+  }
+  const beamEnd = beamOrigin.clone().addScaledVector(beamDir, 90);
+  if (caribbean?.spawnTsunamiWave && (beamEnd.x > 100 || beamOrigin.x > 100)) {
+    caribbean.spawnTsunamiWave(beamEnd, beamDir.x || 1, beamDir.z, 1.1);
+    audio.playVoice?.('tsunami', 14000);
+    showToast('🌊⚡ มหาบีมสายฟ้าปลุกคลื่นยักษ์สึนามิถล่มกองเรือ!!');
   }
   createTerrainCratersBatch(craterSpecs);
   showToast('⚡⚡ มหาบีมสายฟ้ากวาดล้างทุกสิ่งเป็นทางยาวพินาศสิ้น!');
@@ -1217,6 +1255,7 @@ function castLightning() {
   vfx.spawnBranchingLightning(target);
   entities.damageEnemiesInRadius(target, 12, 180, 'magic');
   if (wildlife) wildlife.damageInRadius(target, 12, 180);
+  if (caribbean?.damageShipsInRadius) caribbean.damageShipsInRadius(target, 12, 260);
   damageBuildingsInRadius(target, 10, 95, false, false, 'magic');
   destroyTreesInRadius(target, 9);
   createTerrainCrater(target, 4.2, 1.0);
@@ -1278,9 +1317,15 @@ function castApocalypseMeteorStorm() {
     damageBuildingsInRadius(pt, 98, 999999, false, true, 'divine');
     entities.damageEnemiesInRadius(pt, 98, 999999, 'divine');
     if (wildlife) wildlife.damageInRadius(pt, 98, 999999);
+    if (caribbean?.damageShipsInRadius) caribbean.damageShipsInRadius(pt, 105, 99999);
+    if (caribbean?.spawnTsunamiWave) {
+      caribbean.spawnTsunamiWave(pt, 1, 0, 1.8);
+      caribbean.spawnTsunamiWave(pt, 0.8, 0.6, 1.5);
+      audio.playVoice?.('tsunami', 12000);
+    }
     destroyTreesInRadius(pt, 98);
     createTerrainCratersBatch([{ center: pt, radius: 64, depth: 12.0 }]);
-    showToast('☄️💥 อุกาบาตยักษ์ถล่ม! เมืองทั้งเมืองยุบหายกลายเป็นหลุมเพลิงยักษ์!');
+    showToast('☄️🌊💥 อุกาบาตยักษ์ถล่ม! ปลุกสึนามิยักษ์ซัดมหาสมุทรและกองเรือ!');
   });
 }
 
@@ -1299,6 +1344,13 @@ function castDestructionBlast() {
   vfx.spawnExplosion(target, 14, true);
   entities.damageEnemiesInRadius(target, 20, 400, 'magic');
   if (wildlife) wildlife.damageInRadius(target, 20, 400);
+  if (caribbean?.damageShipsInRadius) caribbean.damageShipsInRadius(target, 22, 480);
+  if (caribbean?.spawnTsunamiWave && (target.x > 105 || Math.abs(target.z) < 12)) {
+    const dir = target.clone().sub(camera.position).normalize();
+    caribbean.spawnTsunamiWave(target, dir.x || 1, dir.z, 0.85);
+    audio.playVoice?.('tsunami', 16000);
+    showToast('🌊💥 แรงระเบิดปลุกคลื่นยักษ์สึนามิซัดกองเรือ!!');
+  }
   damageBuildingsInRadius(target, 15, 260, false, false, 'magic');
   destroyTreesInRadius(target, 16);
   createTerrainCrater(target, 9.5, 2.6);
@@ -1338,6 +1390,7 @@ function launchSuryaChakraNow() {
       damageBuildingsInRadius(pt, 18, 99999, false, true, 'divine');
       entities.damageEnemiesInRadius(pt, 18, 99999, 'divine');
       if (wildlife) wildlife.damageInRadius(pt, 18, 99999);
+      if (caribbean?.damageShipsInRadius) caribbean.damageShipsInRadius(pt, 20, 9999);
       destroyTreesInRadius(pt, 18);
       createTerrainCrater(pt, 9.0, 2.5);
       shakeIntensity = Math.max(shakeIntensity, 1.4);
@@ -1349,9 +1402,15 @@ function launchSuryaChakraNow() {
       damageBuildingsInRadius(pt, 85, 999999, false, true, 'divine');
       entities.damageEnemiesInRadius(pt, 85, 999999, 'divine');
       if (wildlife) wildlife.damageInRadius(pt, 85, 999999);
+      if (caribbean?.damageShipsInRadius) caribbean.damageShipsInRadius(pt, 95, 99999);
+      if (caribbean?.spawnTsunamiWave) {
+        caribbean.spawnTsunamiWave(pt, 1, 0.15, 1.6);
+        caribbean.spawnTsunamiWave(pt, 0.85, -0.5, 1.4);
+        audio.playVoice?.('tsunami', 12000);
+      }
       destroyTreesInRadius(pt, 85);
       createTerrainCratersBatch([{ center: pt, radius: 56, depth: 13.0 }]);
-      showToast('☀️💥 สุริยจักรระเบิดนิวเคลียร์! ทุกสรรพสิ่งมลายหายเป็นจุณ!');
+      showToast('☀️🌊💥 สุริยจักรระเบิดนิวเคลียร์ & ปลุกสึนามิยักษ์ถล่มมหาสมุทร!');
       cosmicSkyFade = 4.5;
     }
   );
@@ -1543,6 +1602,18 @@ document.getElementById('hud-btn-restore')?.addEventListener('click', (e) => { e
 document.getElementById('hud-btn-restart')?.addEventListener('click', (e) => { e.stopPropagation(); window.location.reload(); });
 document.getElementById('hud-btn-menu')?.addEventListener('click', (e) => { e.stopPropagation(); enterMenu(); });
 document.getElementById('hud-btn-menu-mini')?.addEventListener('click', (e) => { e.stopPropagation(); enterMenu(); });
+
+const kingModal = document.getElementById('king-choice-modal');
+document.getElementById('btn-king-spare')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  kingModal?.classList.add('hidden');
+  entities?.resolveKingJudgment('spare');
+});
+document.getElementById('btn-king-execute')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  kingModal?.classList.add('hidden');
+  entities?.resolveKingJudgment('execute');
+});
 
 const uiPanel = document.getElementById('ui-settings-panel');
 const openUiSettings = (e) => { e?.stopPropagation(); applyUiPrefs(); uiPanel?.classList.remove('hidden'); };
@@ -2091,6 +2162,14 @@ function animate() {
       locationLabel.textContent = '🌊 กำลังว่ายน้ำข้ามแม่น้ำคูเมือง';
     } else if (palace?.devalayaPos && camera.position.distanceTo(palace.devalayaPos) < 8.5) {
       locationLabel.textContent = '🏛️ หอเทวาลัยศักดิ์สิทธิ์ (กด B ขอพร/บาเรีย)';
+    } else if (palace?.infirmaryPos && camera.position.distanceTo(palace.infirmaryPos) < 8.5) {
+      locationLabel.textContent = '🏥 หอแพทย์หลวง (แพทย์คอยรักษาคนเจ็บ)';
+    } else if (ayutthayaLife?.marketCenter && camera.position.distanceTo(ayutthayaLife.marketCenter) < 18) {
+      locationLabel.textContent = '🏪 ตลาดริมน้ำและร้านอาหารโบราณ';
+    } else if (ayutthayaLife?.templeCenter && camera.position.distanceTo(ayutthayaLife.templeCenter) < 20) {
+      locationLabel.textContent = '🛕 วัดพระเจดีย์ทอง (พระสงฆ์เจริญภาวนา)';
+    } else if (camera.position.x < -58 && camera.position.x > -98 && camera.position.z > -20 && camera.position.z < 36) {
+      locationLabel.textContent = '🌾 ไร่นาและสวนผลไม้ชาวบ้าน';
     } else if (Math.abs(camera.position.x) < 15 && camera.position.z < -65 && camera.position.z > -95) {
       locationLabel.textContent = '👑 ภายในท้องพระโรง หอคำหลวง';
     } else if (camera.position.y >= 5.5 && Math.abs(camera.position.x) < 55) {
@@ -2106,6 +2185,10 @@ function animate() {
   if (entities && isPlaying()) entities.update(dt, camera.position);
   if (wildlife && isPlaying()) wildlife.update(dt, camera.position);
   if (ayutthaya) ayutthaya.update(dt);
+  if (ayutthayaLife) ayutthayaLife.update(dt, camera.position, audio);
+  if (sunDustPoints) {
+    sunDustPoints.rotation.y += dt * 0.012;
+  }
   if (caribbean && !caribbean.isSailingPlayerShip()) caribbean.update(dt, camera.position, 0, 0);
   vfx.update(dt);
 

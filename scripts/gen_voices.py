@@ -30,6 +30,27 @@ LINES = [
      "มหาศึกสิ้นสุดลงแล้ว เหล่าทวยเทพเสด็จคืนสู่สวรรคาลัย ชัยชนะเป็นของหอคำ!"),
     ("sail_caribbean", "th-TH-NiwatNeural", "-6Hz", "-4%",
      "กางใบเรือขึ้นให้เต็มกำลัง! มุ่งหน้าสู่มหาสมุทรแคริบเบียน ปราบโจรสลัดให้สิ้นซาก!"),
+    # --- v15 NEW LINES ---
+    ("tsunami", "th-TH-NiwatNeural", "-10Hz", "-6%",
+     "คลื่นยักษ์สึนามิโหมกระหน่ำ! กองเรือข้าศึกจงจมลงสู่ก้นมหาสมุทร!"),
+    ("ship_sunk", "th-TH-NiwatNeural", "-6Hz", "-4%",
+     "เรือรบข้าศึกอับปางลงแล้ว! จงรุกคืบต่อไป!"),
+    ("king_surrender", "th-TH-NiwatNeural", "-8Hz", "-10%",
+     "ได้โปรดไว้ชีวิตข้าด้วย! ข้ายอมสวามิภักดิ์ ยกบัลลังก์หอคำและแผ่นดินนี้ให้ท่านแต่โดยดี!"),
+    ("king_defiant", "th-TH-NiwatNeural", "-14Hz", "-8%",
+     "ฆ่าข้าเสียเถิด! กษัตริย์แห่งหอคำยอมตายอย่างสมศักดิ์ศรี มิยอมก้มหัวให้ผู้ใด!"),
+    ("king_spared", "th-TH-NiwatNeural", "-8Hz", "-8%",
+     "จงลุกขึ้นเถิดอดีตเจ้าหลวง! ข้าขอไว้ชีวิตเจ้า จงรับใช้แผ่นดินหอคำสืบไป!"),
+    ("doctor_heal", "th-TH-NiwatNeural", "-4Hz", "-4%",
+     "แพทย์หลวงมาแล้ว! จงอดทนไว้ ข้าจะปรุงโอสถรักษาบาดแผลให้หายดี!"),
+    ("purohit_revive", "th-TH-NiwatNeural", "-10Hz", "-8%",
+     "ด้วยมนตราแห่งปุโรหิตหลวง! วิญญาณนักรบจงหวนคืนสู่สังขาร!"),
+    ("monk_chant", "th-TH-NiwatNeural", "-12Hz", "-14%",
+     "ขอความสงบสุขจงบังเกิดแก่ไพร่ฟ้าประชาชนแห่งพระนครหอคำเทอญ"),
+    ("market_life", "th-TH-PremwadeeNeural", "-2Hz", "-6%",
+     "เร่เข้ามาเจ้าค่ะ! ผ้าไหม ข้าวสาร อาหารคาวหวาน สดใหม่จากตลาดริมน้ำ!"),
+    ("armor_charge", "th-TH-NiwatNeural", "-8Hz", "-4%",
+     "เหล่าทหารกล้าแห่งหอคำ! จงจับดาบขึ้นสู้เพื่อเกียรติยศและแผ่นดิน!"),
 ]
 
 def gen_gtts_female(out_path, text):
@@ -42,8 +63,11 @@ async def gen_one(key, voice, pitch, rate, text):
     if os.path.exists(out_path) and os.path.getsize(out_path) > 5000:
         print(f"SKIP {key}.mp3 ({os.path.getsize(out_path)} bytes)")
         return
-    # Try edge-tts first (2 attempts), fallback to Google Thai female voice for Premwadee
-    for attempt in range(1, 3):
+    if voice == "th-TH-PremwadeeNeural":
+        sz = gen_gtts_female(out_path, text)
+        print(f"OK gTTS-female {key}.mp3 ({sz} bytes)")
+        return
+    for attempt in range(1, 4):
         try:
             comm = edge_tts.Communicate(text=text, voice=voice, pitch=pitch, rate=rate)
             await comm.save(out_path)
@@ -53,17 +77,13 @@ async def gen_one(key, voice, pitch, rate, text):
                 return
         except Exception as e:
             print(f"edge-tts {key} attempt {attempt} err: {type(e).__name__}")
-            await asyncio.sleep(1.0)
-    if voice == "th-TH-PremwadeeNeural":
-        sz = gen_gtts_female(out_path, text)
-        print(f"OK gTTS-female {key}.mp3 ({sz} bytes)")
-        return
+            await asyncio.sleep(1.2)
     raise RuntimeError(f"Failed to generate {key}")
 
 async def main():
     for args in LINES:
         await gen_one(*args)
-        await asyncio.sleep(0.4)
+        await asyncio.sleep(0.35)
 
 if __name__ == "__main__":
     asyncio.run(main())

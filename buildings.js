@@ -912,33 +912,39 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
     a3.position.y = 1.32;
     altar.add(a3);
 
-    // Sculpted Golden Deity Statue (4-armed Thai deity + Chada crown + glowing halo!)
+    // Real Poly Haven Brass-Gold Deity Statue (fallback to sculpted 4-armed golden deity!)
     const deity = new THREE.Group();
     deity.position.set(0, 1.55, 0);
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 1.45, 10), mats.gold);
-    torso.position.y = 0.9;
-    deity.add(torso);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 12), mats.gold);
-    head.position.y = 1.98;
-    deity.add(head);
-    const chada = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.05, 8), mats.gold);
-    chada.position.y = 2.75;
-    deity.add(chada);
-    [-1, 1].forEach((side) => {
-      const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 1.15, 6), mats.gold);
-      upperArm.position.set(side * 0.72, 1.35, 0.05);
-      upperArm.rotation.z = side * -0.55;
-      deity.add(upperArm);
-      const divineArm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 1.2, 6), mats.gold);
-      divineArm.position.set(side * 0.88, 1.75, -0.05);
-      divineArm.rotation.z = side * -1.15;
-      deity.add(divineArm);
-    });
+    if (extModels.brassDeity) {
+      const st = extModels.brassDeity.clone(true);
+      st.position.y = 0;
+      deity.add(st);
+    } else {
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 1.45, 10), mats.gold);
+      torso.position.y = 0.9;
+      deity.add(torso);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 12), mats.gold);
+      head.position.y = 1.98;
+      deity.add(head);
+      const chada = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.05, 8), mats.gold);
+      chada.position.y = 2.75;
+      deity.add(chada);
+      [-1, 1].forEach((side) => {
+        const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 1.15, 6), mats.gold);
+        upperArm.position.set(side * 0.72, 1.35, 0.05);
+        upperArm.rotation.z = side * -0.55;
+        deity.add(upperArm);
+        const divineArm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 1.2, 6), mats.gold);
+        divineArm.position.set(side * 0.88, 1.75, -0.05);
+        divineArm.rotation.z = side * -1.15;
+        deity.add(divineArm);
+      });
+    }
     const halo = new THREE.Mesh(
-      new THREE.TorusGeometry(1.35, 0.08, 8, 28),
+      new THREE.TorusGeometry(1.45, 0.08, 8, 28),
       new THREE.MeshBasicMaterial({ color: 0xffe47a, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending })
     );
-    halo.position.set(0, 2.05, -0.45);
+    halo.position.set(0, 2.35, -0.55);
     deity.add(halo);
     altar.add(deity);
     dev.add(altar);
@@ -966,6 +972,63 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
 
     dev.add(buildPyatthatRoof(14.5, 14.5, 5, floorY + 6.5, mats, true));
     devalayaRec = registerBuilding('หอเทวาลัย (เทวรูปศักดิ์สิทธิ์)', dev, new THREE.Vector3(wx, baseY + 5, wz), 9, 260, ownCol);
+  }
+
+  // 7.5 หอแพทย์หลวง (ROYAL INFIRMARY PAVILION at East Courtyard x=28, z=-32)
+  let infirmaryRec = null;
+  const infirmaryPos = new THREE.Vector3(28, baseY + 0.8, -32);
+  {
+    const inf = new THREE.Group();
+    const lx = 28, lz = 30;
+    const wx = lx, wz = complexZ + lz;
+    const floorY = 0.8;
+    inf.position.set(lx, baseY, lz);
+    const ownCol = [];
+
+    const plat = new THREE.Mesh(new THREE.BoxGeometry(13.5, floorY, 13.5), mats.whiteWall);
+    plat.position.y = floorY / 2;
+    inf.add(plat);
+    const stairs = new THREE.Mesh(new THREE.BoxGeometry(3.8, floorY * 0.55, 1.8), mats.gold);
+    stairs.position.set(0, floorY * 0.25, 7.2);
+    inf.add(stairs);
+    buildEnterableHallWalls(inf, 12, 6.2, 12, floorY, mats, ownCol, wx, wz, mats.whiteWall);
+
+    // Medicine shelves, glowing emerald herb lantern & 4 patient beds
+    const herbMat = new THREE.MeshStandardMaterial({ color: 0x2d8a5e, roughness: 0.55 });
+    const bedMat = new THREE.MeshStandardMaterial({ color: 0xf4eee0, roughness: 0.85 });
+    const woodFrame = new THREE.MeshStandardMaterial({ color: 0x5c3820, roughness: 0.8 });
+    [-3.6, 3.6].forEach((bx) => {
+      [-2.2, 1.6].forEach((bz) => {
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.45, 2.3), woodFrame);
+        frame.position.set(bx, floorY + 0.225, bz);
+        inf.add(frame);
+        const mattress = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.22, 2.15), bedMat);
+        mattress.position.set(bx, floorY + 0.56, bz);
+        inf.add(mattress);
+      });
+    });
+    // Medicine cabinet with emerald herb jars at the back wall
+    const medCabinet = new THREE.Mesh(new THREE.BoxGeometry(4.6, 2.8, 0.7), woodFrame);
+    medCabinet.position.set(0, floorY + 1.4, -4.6);
+    inf.add(medCabinet);
+    [-1.6, -0.8, 0, 0.8, 1.6].forEach((jx) => {
+      const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.48, 8), herbMat);
+      jar.position.set(jx, floorY + 3.04, -4.6);
+      inf.add(jar);
+    });
+    const infLantern = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), new THREE.MeshBasicMaterial({ color: 0x6bffb8 }));
+    infLantern.position.set(0, floorY + 4.4, 0);
+    inf.add(infLantern);
+    // Emerald cross crest above entrance
+    const signBar1 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.36, 0.16), new THREE.MeshBasicMaterial({ color: 0x38d984 }));
+    signBar1.position.set(0, floorY + 5.0, 6.2);
+    inf.add(signBar1);
+    const signBar2 = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.4, 0.16), new THREE.MeshBasicMaterial({ color: 0x38d984 }));
+    signBar2.position.set(0, floorY + 5.0, 6.2);
+    inf.add(signBar2);
+
+    inf.add(buildPyatthatRoof(14.5, 14.5, 4, floorY + 6.2, mats, true));
+    infirmaryRec = registerBuilding('หอแพทย์หลวง', inf, new THREE.Vector3(wx, baseY + 5, wz), 9, 240, ownCol);
   }
 
   // 8. Sacred City Barrier Dome (บาเรียศักดิ์สิทธิ์ครอบเมืองทั้งเมือง — starts hidden!)
@@ -1027,6 +1090,7 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
     if (!leftPavRec?.destroyed && Math.abs(x + 30) < 9.2 && z < -45 && z > -63) return baseY + 0.8;
     if (!rightPavRec?.destroyed && Math.abs(x - 30) < 9.2 && z < -45 && z > -63) return baseY + 0.8;
     if (!devalayaRec?.destroyed && Math.abs(x + 28) < 7.2 && z < -25 && z > -39) return baseY + 0.8;
+    if (!infirmaryRec?.destroyed && Math.abs(x - 28) < 7.2 && z < -25 && z > -39) return baseY + 0.8;
     // Walkable battlement wall tops (front, west, east, back)
     if (Math.abs(x) <= 52 && z >= -15.8 && z <= -12.2) return baseY + wallH;
     if (x >= -52.8 && x <= -49.2 && z >= -113 && z <= -12) return baseY + wallH;
@@ -1055,6 +1119,8 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
     rightPavRec,
     devalayaRec,
     devalayaPos,
+    infirmaryRec,
+    infirmaryPos,
     cityBarrierMesh,
     coverSpots,
     restoreFullCity,
