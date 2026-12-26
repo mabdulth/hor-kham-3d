@@ -8,6 +8,8 @@ export class GameAudio {
     this.muted = false;
     this.voiceEnabled = true;
     this.currentVoiceAudio = null;
+    this.currentVoiceKey = null;
+    this.voiceQueue = [];
     this.voiceLastPlayed = {};
     this.windGain = null;
     this.songGain = null;
@@ -71,17 +73,50 @@ export class GameAudio {
     this.muted = muted;
     if (this.windGain) this.windGain.gain.value = muted ? 0 : 0.07;
     if (this.songGain) this.songGain.gain.value = muted ? 0 : 0.22;
-    if (muted && this.currentVoiceAudio) {
-      try { this.currentVoiceAudio.pause(); } catch {}
-      this.currentVoiceAudio = null;
+    if (muted) {
+      this.voiceQueue = [];
+      if (this.currentVoiceAudio) {
+        try { this.currentVoiceAudio.pause(); } catch {}
+        this.currentVoiceAudio = null;
+        this.currentVoiceKey = null;
+      }
     }
   }
 
   setVoiceEnabled(enabled) {
     this.voiceEnabled = !!enabled;
-    if (!this.voiceEnabled && this.currentVoiceAudio) {
-      try { this.currentVoiceAudio.pause(); } catch {}
+    if (!this.voiceEnabled) {
+      this.voiceQueue = [];
+      if (this.currentVoiceAudio) {
+        try { this.currentVoiceAudio.pause(); } catch {}
+        this.currentVoiceAudio = null;
+        this.currentVoiceKey = null;
+      }
+    }
+  }
+
+  _playNextQueuedVoice() {
+    if (this.muted || !this.voiceEnabled || this.currentVoiceAudio) return;
+    const nextKey = this.voiceQueue.shift();
+    if (!nextKey) return;
+    try {
+      const a = new Audio(`./assets/voices/${nextKey}.mp3`);
+      a.volume = 0.94;
+      this.currentVoiceAudio = a;
+      this.currentVoiceKey = nextKey;
+      const finish = () => {
+        if (this.currentVoiceAudio === a) {
+          this.currentVoiceAudio = null;
+          this.currentVoiceKey = null;
+          setTimeout(() => this._playNextQueuedVoice(), 250);
+        }
+      };
+      a.addEventListener('ended', finish);
+      a.addEventListener('error', finish);
+      a.play().catch(finish);
+    } catch {
       this.currentVoiceAudio = null;
+      this.currentVoiceKey = null;
     }
   }
 
@@ -89,20 +124,15 @@ export class GameAudio {
     if (this.muted || !this.voiceEnabled || !key) return;
     const now = performance.now();
     if (this.voiceLastPlayed[key] && now - this.voiceLastPlayed[key] < cooldownMs) return;
+    if (this.currentVoiceKey === key || this.voiceQueue.includes(key)) return;
     this.voiceLastPlayed[key] = now;
     if (this.currentVoiceAudio) {
-      try { this.currentVoiceAudio.pause(); } catch {}
-      this.currentVoiceAudio = null;
+      // Queue instead of cutting off the currently speaking Thai dialogue!
+      if (this.voiceQueue.length < 4) this.voiceQueue.push(key);
+      return;
     }
-    try {
-      const a = new Audio(`./assets/voices/${key}.mp3`);
-      a.volume = 0.92;
-      this.currentVoiceAudio = a;
-      a.addEventListener('ended', () => {
-        if (this.currentVoiceAudio === a) this.currentVoiceAudio = null;
-      });
-      a.play().catch(() => {});
-    } catch {}
+    this.voiceQueue.push(key);
+    this._playNextQueuedVoice();
   }
 
   setSingerVolume(normVol) {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { createRealisticWaterMaterial } from './ayutthaya.js?v=15';
+import { createRealisticWaterMaterial } from './ayutthaya.js?v=16';
 
 // ============================================================================
 // CARIBBEAN OCEAN WORLD (มหาสมุทรแคริบเบียน):
@@ -285,46 +285,49 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
     opacity: 0.9,
   });
 
-  function spawnTsunamiWave(origin, dirX = 1, dirZ = 0, power = 1.0) {
-    const len = Math.hypot(dirX, dirZ) || 1;
-    const nx = dirX / len;
-    const nz = dirZ / len;
-    const width = 56 + power * 24;
-    const height = 13 + power * 9;
-
+  function spawnTsunamiWave(origin, dirX = 1, dirZ = 0, power = 1.2) {
+    // 360° EXPANDING CIRCULAR MEGA-TSUNAMI: sweeps ocean, ships, fortresses, beach & INLAND city/trees!
+    const height = 14 + power * 8;
     const g = new THREE.Group();
-    const wallGeo = new THREE.CylinderGeometry(height * 0.42, height * 0.65, width, 10, 1, true, 0, Math.PI);
-    wallGeo.rotateZ(Math.PI / 2);
+
+    const wallGeo = new THREE.CylinderGeometry(1.0, 1.18, 1.0, 44, 1, true);
+    wallGeo.translate(0, 0.5, 0);
     const wall = new THREE.Mesh(wallGeo, tsunamiWallMat);
-    wall.position.y = height * 0.45;
     g.add(wall);
 
-    const crestGeo = new THREE.CylinderGeometry(height * 0.18, height * 0.24, width * 1.02, 8);
-    crestGeo.rotateZ(Math.PI / 2);
+    const crestGeo = new THREE.TorusGeometry(1.0, 0.085, 10, 44);
+    crestGeo.rotateX(Math.PI / 2);
     const crest = new THREE.Mesh(crestGeo, tsunamiFoamMat);
-    crest.position.set(0, height * 0.88, height * 0.28);
+    crest.position.y = 0.96;
     g.add(crest);
 
-    const startX = Math.max(115, origin.x);
-    g.position.set(startX, seaLevel, origin.z);
-    g.rotation.y = Math.atan2(nx, nz);
+    const apronGeo = new THREE.RingGeometry(0.84, 1.28, 44);
+    apronGeo.rotateX(-Math.PI / 2);
+    const apron = new THREE.Mesh(apronGeo, tsunamiFoamMat);
+    apron.position.y = 0.04;
+    g.add(apron);
+
+    const startR = 9;
+    g.position.set(origin.x, seaLevel, origin.z);
+    g.scale.set(startR, height, startR);
     scene.add(g);
 
     audio.playExplosion?.(true);
-    vfx.spawnSmokePlume(g.position.clone().add(new THREE.Vector3(0, 3, 0)), 8, 5, 6, 0xd8f8ff);
+    vfx.spawnSmokePlume(g.position.clone().add(new THREE.Vector3(0, 4, 0)), 10, 6, 7, 0xd8f8ff);
 
     tsunamis.push({
       group: g,
-      pos: g.position,
-      dirX: nx,
-      dirZ: nz,
-      width,
+      origin: new THREE.Vector3(origin.x, seaLevel, origin.z),
+      radius: startR,
+      maxRadius: 190 + power * 55,
       height,
-      speed: 28 + power * 8,
-      life: 7.5,
+      speed: 34 + power * 8,
+      life: 7.2,
       age: 0,
+      sweepTimer: 0,
+      power,
       hitSet: new Set(),
-      damage: 460 + power * 420,
+      damage: 520 + power * 420,
     });
   }
 
@@ -563,35 +566,50 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
         playerShip.mesh.rotation.z = Math.sin(playerShip.bobPhase * 0.7) * 0.04;
       }
 
-      // Update Towering Tsunami Waves
+      // Update 360° Expanding Circular Mega-Tsunami Waves (sweeps ocean & INLAND terrain!)
       for (let i = tsunamis.length - 1; i >= 0; i--) {
         const w = tsunamis[i];
         w.age += dt;
         w.life -= dt;
-        w.pos.x += w.dirX * w.speed * dt;
-        w.pos.z += w.dirZ * w.speed * dt;
-        const fade = w.life < 1.5 ? Math.max(0.05, w.life / 1.5) : 1.0;
-        const rise = Math.min(1.0, w.age / 0.55);
-        w.group.scale.set(1, rise * fade, 1 + Math.sin(w.age * 3.5) * 0.08);
-        if (Math.random() < 0.45) {
-          const sp = w.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * w.width * 0.5, 2.5, (Math.random() - 0.5) * 8));
-          vfx.spawnSmokePlume(sp, 2, 3.0, 3.6, 0xe0faff);
+        w.sweepTimer -= dt;
+        w.radius += w.speed * dt;
+        const fade = w.life < 1.6 ? Math.max(0.05, w.life / 1.6) : 1.0;
+        const curH = w.height * Math.min(1.0, w.age / 0.45) * fade;
+        w.group.scale.set(w.radius, Math.max(0.5, curH), w.radius);
+
+        if (w.sweepTimer <= 0) {
+          w.sweepTimer = 0.24;
+          if (callbacks.onTsunamiRingSweep) {
+            callbacks.onTsunamiRingSweep(w.origin, w.radius, w.power);
+          }
+          // Random spray plumes around the advancing circular water wall
+          for (let k = 0; k < 4; k++) {
+            const ang = Math.random() * Math.PI * 2;
+            const sp = new THREE.Vector3(
+              w.origin.x + Math.cos(ang) * w.radius,
+              seaLevel + 3.5,
+              w.origin.z + Math.sin(ang) * w.radius
+            );
+            vfx.spawnSmokePlume(sp, 2, 3.2, 4.0, 0xe0faff);
+          }
         }
         ships.forEach((s) => {
           if (!s.alive || s.sinking || w.hitSet.has(s)) return;
-          if (s.mesh.position.distanceTo(w.pos) < w.width * 0.55) {
+          const dist = Math.hypot(s.mesh.position.x - w.origin.x, s.mesh.position.z - w.origin.z);
+          if (Math.abs(dist - w.radius) < 20) {
             w.hitSet.add(s);
             s.hp -= w.damage;
-            s.mesh.rotation.z += 0.35;
-            vfx.spawnSmokePlume(s.mesh.position.clone().add(new THREE.Vector3(0, 3, 0)), 6, 4, 5, 0xdff8ff);
+            s.mesh.rotation.z += 0.42;
+            vfx.spawnSmokePlume(s.mesh.position.clone().add(new THREE.Vector3(0, 3.5, 0)), 6, 4.5, 5.5, 0xdff8ff);
             if (s.hp <= 0) triggerShipSink(s);
           }
         });
         fortresses.forEach((f) => {
           if (f.destroyed || w.hitSet.has(f)) return;
-          if (f.worldPos.distanceTo(w.pos) < w.width * 0.55 + 10) {
+          const dist = Math.hypot(f.worldPos.x - w.origin.x, f.worldPos.z - w.origin.z);
+          if (Math.abs(dist - w.radius) < 26) {
             w.hitSet.add(f);
-            f.hp -= w.damage * 1.1;
+            f.hp -= w.damage * 1.25;
             if (f.hp <= 0) {
               f.destroyed = true;
               f.group.visible = false;
@@ -600,7 +618,7 @@ export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks
             }
           }
         });
-        if (w.life <= 0 || w.pos.x > 640 || Math.abs(w.pos.z) > 460) {
+        if (w.life <= 0 || w.radius >= w.maxRadius) {
           scene.remove(w.group);
           tsunamis.splice(i, 1);
         }

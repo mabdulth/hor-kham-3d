@@ -70,6 +70,12 @@ export async function loadAllExternalAssets() {
     lanternGLTF,
     barrelGLTF,
     brassDeityGLTF,
+    rowboatGLTF,
+    marketStandGLTF,
+    riceCropGLTF,
+    bananasGLTF,
+    lycheeGLTF,
+    fernGLTF,
     texCobble,
     texRoof,
     texPlaster,
@@ -96,6 +102,12 @@ export async function loadAllExternalAssets() {
     safeGLTF('./assets/brass_diya_lantern/brass_diya_lantern.gltf'),
     safeGLTF('./assets/Barrel_01/Barrel_01.gltf'),
     safeGLTF('./assets/brass_deity/gothic_statue.gltf'),
+    safeGLTF('./assets/rowboat.glb'),
+    safeGLTF('./assets/market_stand.glb'),
+    safeGLTF('./assets/grass_medium_01/grass_medium_01.gltf'),
+    safeGLTF('./assets/bananas/bananas.gltf'),
+    safeGLTF('./assets/food_lychee_01/food_lychee_01.gltf'),
+    safeGLTF('./assets/fern_02/fern_02.gltf'),
     loadTex('./assets/textures/cobblestone_02_diff.jpg', 20, 20, true),
     loadTex('./assets/textures/clay_roof_tiles_02_diff.jpg', 4, 3, true),
     loadTex('./assets/textures/clay_plaster_diff.jpg', 6, 2, true),
@@ -126,6 +138,17 @@ export async function loadAllExternalAssets() {
     });
   }
 
+  let riceCrop = null;
+  if (riceCropGLTF) {
+    riceCrop = normalizeScene(riceCropGLTF.scene, 0.95);
+    riceCrop.traverse((c) => {
+      if (c.isMesh && c.material) {
+        c.material = c.material.clone();
+        c.material.color.lerp(new THREE.Color(0xcbc438), 0.58);
+      }
+    });
+  }
+
   return {
     soldierGLTF,
     humanMaleGLTF,
@@ -145,6 +168,12 @@ export async function loadAllExternalAssets() {
       lantern: lanternGLTF ? normalizeScene(lanternGLTF.scene, 0.45) : null,
       barrel: barrelGLTF ? normalizeScene(barrelGLTF.scene, 1.05) : null,
       brassDeity,
+      rowboat: rowboatGLTF ? normalizeScene(rowboatGLTF.scene, 1.35) : null,
+      marketStand: marketStandGLTF ? normalizeScene(marketStandGLTF.scene, 2.85) : null,
+      riceCrop,
+      bananas: bananasGLTF ? normalizeScene(bananasGLTF.scene, 0.42) : null,
+      lychee: lycheeGLTF ? normalizeScene(lycheeGLTF.scene, 0.34) : null,
+      fern: fernGLTF ? normalizeScene(fernGLTF.scene, 1.1) : null,
     },
     textures: {
       cobble: texCobble,

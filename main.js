@@ -1,19 +1,19 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { GameAudio } from './audio.js?v=15';
-import { buildGrandHorKhamComplex } from './buildings.js?v=15';
-import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=15';
+import { GameAudio } from './audio.js?v=16';
+import { buildGrandHorKhamComplex } from './buildings.js?v=16';
+import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=16';
 import { WildlifeManager } from './wildlife.js';
-import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=15';
-import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=15';
-import { buildCaribbeanWorld } from './caribbean.js?v=15';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=16';
+import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=16';
+import { buildCaribbeanWorld } from './caribbean.js?v=16';
 import { buildHorseMesh } from './mounts.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { VFXManager } from './vfx.js?v=15';
+import { VFXManager } from './vfx.js?v=16';
 import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
-import { loadAllExternalAssets } from './assets_loader.js?v=15';
-import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=15';
+import { loadAllExternalAssets } from './assets_loader.js?v=16';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=16';
 
 // ============================================================================
 // 1. FALLBACK PROCEDURAL TEXTURES
@@ -708,6 +708,21 @@ async function initWorld() {
   caribbean = buildCaribbeanWorld(scene, externalAssets, vfx, audio, {
     showToast,
     onKill: () => { kills++; killCountEl.textContent = kills; },
+    onTsunamiRingSweep: (origin, radius, power) => {
+      // 360° circular wave sweeps INLAND destroying buildings, uprooting trees, and sweeping people!
+      const samples = 12;
+      for (let i = 0; i < samples; i++) {
+        const ang = (i / samples) * Math.PI * 2;
+        const wx = origin.x + Math.cos(ang) * radius;
+        const wz = origin.z + Math.sin(ang) * radius;
+        const pt = new THREE.Vector3(wx, getTerrainHeight(wx, wz), wz);
+        damageBuildingsInRadius(pt, 18, Math.round(700 * power), false, true, 'divine');
+        destroyTreesInRadius(pt, 18);
+        if (entities) entities.damageEnemiesInRadius(pt, 18, Math.round(320 * power), 'divine');
+        if (wildlife) wildlife.damageInRadius(pt, 18, Math.round(320 * power));
+      }
+      shakeIntensity = Math.max(shakeIntensity, 0.55);
+    },
   });
 
   // Populate ULTRA-FAST InstancedMesh Forest (420 Destructible Trees across vast landmass in just 3 draw calls = 60 FPS!)
@@ -1345,11 +1360,10 @@ function castDestructionBlast() {
   entities.damageEnemiesInRadius(target, 20, 400, 'magic');
   if (wildlife) wildlife.damageInRadius(target, 20, 400);
   if (caribbean?.damageShipsInRadius) caribbean.damageShipsInRadius(target, 22, 480);
-  if (caribbean?.spawnTsunamiWave && (target.x > 105 || Math.abs(target.z) < 12)) {
-    const dir = target.clone().sub(camera.position).normalize();
-    caribbean.spawnTsunamiWave(target, dir.x || 1, dir.z, 0.85);
+  if (caribbean?.spawnTsunamiWave && (target.x > 80 || Math.abs(target.z) < 28 || Math.abs(target.x) > 48)) {
+    caribbean.spawnTsunamiWave(target, 1, 0, 0.95);
     audio.playVoice?.('tsunami', 16000);
-    showToast('🌊💥 แรงระเบิดปลุกคลื่นยักษ์สึนามิซัดกองเรือ!!');
+    showToast('🌊💥 แรงระเบิดปลุกคลื่นยักษ์สึนามิวงกลม 360° ซัดทะลักขึ้นบก!!');
   }
   damageBuildingsInRadius(target, 15, 260, false, false, 'magic');
   destroyTreesInRadius(target, 16);

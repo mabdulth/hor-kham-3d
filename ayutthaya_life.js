@@ -1,20 +1,21 @@
 import * as THREE from 'three';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 // ============================================================================
-// LIVING AYUTTHAYA COMMUNITY (วิถีชีวิตชาวบ้านรอบเกาะเมือง):
-// - Riverside Market & Food Stalls (ตลาดริมน้ำ & ร้านอาหารโบราณ)
-// - Golden Rice Paddies & Fruit Orchards (ไร่นา & สวนผลไม้ — InstancedMesh)
-// - Animated Wooden Thai Rowing Sampans (เรือพายล่องแม่น้ำรอบคูเมือง)
-// - Ayutthaya Temple Complex, Golden Chedi & Saffron Monks (วัดวาอาราม & พระสงฆ์)
-// - Riverside Village Clinic & Herbal Doctors (โรงพยาบาลชาวบ้าน & หมอ)
-// Designed with ultra-low draw calls so FPS stays smooth!
+// LIVING AYUTTHAYA COMMUNITY (วิถีชีวิตชาวบ้านรอบเกาะเมือง — REAL 3D MODELS!):
+// - ZERO sculpted cylinder/sphere humans: every Monk, Farmer, Doctor, Vendor,
+//   Shopper & Paddler uses real rigged human_male.glb / human_female.glb!
+// - Real CC0 rowboat.glb wooden rowing boats on the Ayutthaya moat
+// - Real CC0 market_stand.glb stalls + Poly Haven bananas, lychee, vase, barrel
+// - Real Poly Haven grass_medium_01 (golden rice crop) & fern_02 foliage
+// - Ayutthaya Temple Complex, Golden Chedi & Brass Statue
 // ============================================================================
 export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrainHeight, ayutthaya) {
   const extModels = externalAssets?.models || {};
+  const humanMaleScene = externalAssets?.humanMaleGLTF?.scene || externalAssets?.soldierGLTF?.scene || null;
+  const humanFemaleScene = externalAssets?.humanFemaleGLTF?.scene || null;
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.86 });
   const thatchMat = new THREE.MeshStandardMaterial({ color: 0x8f6b36, roughness: 0.92 });
-  const saffronMat = new THREE.MeshStandardMaterial({ color: 0xe67e22, roughness: 0.72 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xd9a87c, roughness: 0.7 });
   const goldMat = mats.gold || new THREE.MeshStandardMaterial({ color: 0xe5b842, metalness: 0.85, roughness: 0.25 });
   const redRoofMat = mats.roof || new THREE.MeshStandardMaterial({ color: 0x8b1e16, roughness: 0.65 });
   const whiteMat = mats.whiteWall || new THREE.MeshStandardMaterial({ color: 0xf2ece0, roughness: 0.82 });
@@ -24,31 +25,101 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
   const animatedMonks = [];
   const animatedFarmers = [];
   const animatedDoctors = [];
+  const animatedMixers = [];
 
-  function makeSimpleHuman(robeColor, hatColor = null) {
+  // Real Human Character Builder (hides Western fedora, preserves natural skin/eyes!)
+  function makeRealHuman({ robeColor = 0x4b6e8c, female = false, ngob = false, scale = 1.0 } = {}) {
     const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.30, 1.05, 7), new THREE.MeshStandardMaterial({ color: robeColor, roughness: 0.78 }));
-    body.position.y = 0.72;
-    g.add(body);
-    const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.36, 6), new THREE.MeshStandardMaterial({ color: 0x3b2a1e }));
-    legs.position.y = 0.18;
-    g.add(legs);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), skinMat);
-    head.position.y = 1.42;
-    g.add(head);
-    if (hatColor !== null) {
-      const ngob = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.18, 8), new THREE.MeshStandardMaterial({ color: hatColor, roughness: 0.85 }));
-      ngob.position.y = 1.62;
-      g.add(ngob);
+    const tint = new THREE.Color(robeColor);
+
+    if (female && humanFemaleScene) {
+      const m = SkeletonUtils.clone(humanFemaleScene);
+      m.scale.setScalar(0.115);
+      const box = new THREE.Box3().setFromObject(m);
+      const sz = new THREE.Vector3();
+      box.getSize(sz);
+      const s = sz.y > 0.01 ? (1.68 * scale / sz.y) * 0.115 : 0.008;
+      m.scale.setScalar(s);
+      const nb = new THREE.Box3().setFromObject(m);
+      if (Math.abs(nb.min.y) < 0.8) m.position.y -= nb.min.y;
+      m.traverse((c) => {
+        if (c.isMesh && c.material) {
+          c.castShadow = false;
+          c.material = c.material.clone();
+          if (/^(T-shirt|short|belt)$/i.test(c.material.name || '')) {
+            c.material.color.lerp(tint, 0.72);
+          }
+        }
+      });
+      // Add Thai silk skirt & sabai on real female rig
+      let fHips = null, fSpine2 = null;
+      m.traverse((n) => {
+        if (!n.isBone) return;
+        if (n.name.includes('Hips') && !fHips) fHips = n;
+        else if (n.name.includes('Spine2') && !fSpine2) fSpine2 = n;
+      });
+      const silkMat = new THREE.MeshStandardMaterial({ color: robeColor, roughness: 0.5, side: THREE.DoubleSide });
+      const brocadeMat = new THREE.MeshStandardMaterial({ color: 0xe5b842, roughness: 0.28, metalness: 0.8 });
+      if (fHips) {
+        const skirt = new THREE.Mesh(new THREE.CylinderGeometry(168, 224, 850, 12), silkMat);
+        skirt.position.set(0, -420, 0);
+        fHips.add(skirt);
+        const hem = new THREE.Mesh(new THREE.CylinderGeometry(218, 228, 80, 12), brocadeMat);
+        hem.position.set(0, -812, 0);
+        fHips.add(hem);
+      }
+      if (fSpine2) {
+        const sabai = new THREE.Mesh(new THREE.BoxGeometry(350, 122, 250), silkMat);
+        sabai.position.set(0, 56, 0);
+        sabai.rotation.z = 0.46;
+        fSpine2.add(sabai);
+      }
+      if (externalAssets?.humanFemaleGLTF?.animations?.length) {
+        const idle = externalAssets.humanFemaleGLTF.animations.find((a) => /idle/i.test(a.name));
+        if (idle) {
+          const tracks = idle.tracks.filter((tr) => !/Hips\.position$/i.test(tr.name));
+          const mx = new THREE.AnimationMixer(m);
+          mx.clipAction(new THREE.AnimationClip(idle.name, idle.duration, tracks)).play();
+          mx.update(0.01);
+          animatedMixers.push(mx);
+        }
+      }
+      g.add(m);
+      return g;
+    }
+
+    if (humanMaleScene) {
+      const m = SkeletonUtils.clone(humanMaleScene);
+      m.scale.setScalar(1.02 * scale);
+      m.traverse((c) => {
+        if (c.isMesh && c.material) {
+          c.castShadow = false;
+          const mName = c.material.name || '';
+          if (/Headwear/i.test(mName)) { c.visible = false; return; }
+          c.material = c.material.clone();
+          if (/Outfit|Footwear|Body/i.test(mName)) c.material.color.lerp(tint, 0.72);
+        }
+      });
+      if (ngob) {
+        let headBone = null;
+        m.traverse((n) => { if (n.isBone && n.name === 'Head' && !headBone) headBone = n; });
+        if (headBone) {
+          const hat = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.16, 10), new THREE.MeshStandardMaterial({ color: 0xd4b26a, roughness: 0.88 }));
+          hat.position.set(0, 0.22, 0);
+          headBone.add(hat);
+        }
+      }
+      g.add(m);
+      return g;
     }
     return g;
   }
 
   // --------------------------------------------------------------------------
-  // 1. RIVERSIDE MARKET & FOOD STALLS (ตลาดริมน้ำ & ร้านอาหารโบราณ x=-52..-26, z=20..40)
+  // 1. RIVERSIDE MARKET & FOOD STALLS (ตลาดริมน้ำ — real market_stand.glb + Poly Haven fruits!)
   // --------------------------------------------------------------------------
   const marketCenter = new THREE.Vector3(-39, 0.8, 30);
-  const awningColors = [0xc93b2b, 0x2563a8, 0xd4921e, 0x2e7d47, 0x8f2d74, 0xc2591a];
+  const vendorColors = [0xc93b2b, 0x2563a8, 0xd4921e, 0x2e7d47, 0x8f2d74, 0xc2591a];
   const stallCoords = [
     [-49, 24], [-40, 24], [-31, 24],
     [-49, 34], [-40, 34], [-31, 34],
@@ -57,40 +128,47 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
     const sy = getTerrainHeight(sx, sz);
     const sg = new THREE.Group();
     sg.position.set(sx, sy, sz);
-    // 4 bamboo posts + awning + counter
-    [[-1.6, -1.1], [1.6, -1.1], [-1.6, 1.1], [1.6, 1.1]].forEach(([px, pz]) => {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.5, 5), woodMat);
-      post.position.set(px, 1.25, pz);
-      sg.add(post);
-    });
-    const awning = new THREE.Mesh(
-      new THREE.BoxGeometry(3.8, 0.12, 2.8),
-      new THREE.MeshStandardMaterial({ color: awningColors[i % awningColors.length], roughness: 0.85 })
-    );
-    awning.position.set(0, 2.55, 0);
-    awning.rotation.x = 0.14;
-    sg.add(awning);
-    const counter = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.85, 1.0), woodMat);
-    counter.position.set(0, 0.425, 0.35);
-    sg.add(counter);
-    // Fruit baskets / food bowls / brass vase
-    const basketCols = [0xf59e0b, 0x22c55e, 0xef4444, 0xeab308];
-    [-0.95, 0, 0.95].forEach((bx, bi) => {
-      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.18, 0.24, 7), new THREE.MeshStandardMaterial({ color: 0x7c532c }));
-      bowl.position.set(bx, 0.97, 0.35);
-      sg.add(bowl);
-      const goods = new THREE.Mesh(new THREE.SphereGeometry(0.19, 6, 6), new THREE.MeshStandardMaterial({ color: basketCols[(i + bi) % basketCols.length] }));
-      goods.position.set(bx, 1.12, 0.35);
-      sg.add(goods);
-    });
-    // Vendor behind counter
-    const vendor = makeSimpleHuman(awningColors[(i + 2) % awningColors.length], 0xd9b977);
-    vendor.position.set(0, 0, -0.55);
+
+    if (extModels.marketStand) {
+      const stand = extModels.marketStand.clone(true);
+      stand.scale.setScalar(1.35);
+      sg.add(stand);
+    } else {
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.85, 1.0), woodMat);
+      counter.position.set(0, 0.425, 0.35);
+      sg.add(counter);
+    }
+
+    // Real Poly Haven photoscanned fruits, vases & barrels!
+    if (extModels.bananas) {
+      const b = extModels.bananas.clone(true);
+      b.position.set(-0.65, 1.08, 0.4);
+      sg.add(b);
+    }
+    if (extModels.lychee) {
+      const l = extModels.lychee.clone(true);
+      l.position.set(0.55, 1.08, 0.4);
+      sg.add(l);
+    }
+    if (extModels.vase && i % 2 === 0) {
+      const v = extModels.vase.clone(true);
+      v.scale.setScalar(0.8);
+      v.position.set(1.85, 0, 0.3);
+      sg.add(v);
+    }
+    if (extModels.barrel && i % 2 === 1) {
+      const br = extModels.barrel.clone(true);
+      br.position.set(-1.95, 0, 0.2);
+      sg.add(br);
+    }
+
+    // Real human Vendor & Shopper/Diner
+    const vendor = makeRealHuman({ robeColor: vendorColors[i % vendorColors.length], female: i % 2 === 0, ngob: i % 2 === 1 });
+    vendor.position.set(0, 0, -1.05);
     sg.add(vendor);
-    // Diner/shopper in front
     if (i % 2 === 0) {
-      const diner = makeSimpleHuman(0x4b6e8c, null);
-      diner.position.set(0.3, 0, 1.45);
+      const diner = makeRealHuman({ robeColor: 0x3b5f80, female: i === 2 });
+      diner.position.set(0.25, 0, 1.9);
       diner.rotation.y = Math.PI;
       sg.add(diner);
     }
@@ -98,12 +176,12 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
   });
 
   // --------------------------------------------------------------------------
-  // 2. GOLDEN RICE PADDIES & FRUIT ORCHARDS (ไร่นา & สวนผลไม้ x=-94..-60, z=-12..34)
+  // 2. GOLDEN RICE PADDIES & FRUIT ORCHARDS (real Poly Haven grass_medium_01 & fern_02!)
   // --------------------------------------------------------------------------
-  const paddyWaterMat = new THREE.MeshStandardMaterial({ color: 0x3b6e5c, roughness: 0.28, metalness: 0.25 });
+  const paddyWaterMat = new THREE.MeshStandardMaterial({ color: 0x2f6b5c, roughness: 0.24, metalness: 0.32 });
   const mudBankMat = new THREE.MeshStandardMaterial({ color: 0x5c462c, roughness: 0.95 });
   const paddyCoords = [[-72, 6], [-86, 6], [-72, 22], [-86, 22]];
-  paddyCoords.forEach(([px, pz]) => {
+  paddyCoords.forEach(([px, pz], pIdx) => {
     const py = getTerrainHeight(px, pz);
     const pool = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 13.5), paddyWaterMat);
     pool.rotation.x = -Math.PI / 2;
@@ -112,53 +190,53 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
     const bank = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.28, 0.5), mudBankMat);
     bank.position.set(px, py + 0.14, pz + 6.8);
     scene.add(bank);
-  });
-  // Instanced golden-green rice stalks across all 4 paddies (1 single draw call!)
-  const riceGeo = new THREE.ConeGeometry(0.16, 0.85, 4);
-  riceGeo.translate(0, 0.42, 0);
-  const riceMat = new THREE.MeshStandardMaterial({ color: 0xb7bd3d, roughness: 0.88 });
-  const riceCount = 4 * 48;
-  const riceMesh = new THREE.InstancedMesh(riceGeo, riceMat, riceCount);
-  const dummy = new THREE.Object3D();
-  let rIdx = 0;
-  paddyCoords.forEach(([px, pz]) => {
-    const py = getTerrainHeight(px, pz);
-    for (let i = 0; i < 48; i++) {
-      const rx = px + ((i % 8) - 3.5) * 1.25;
-      const rz = pz + (Math.floor(i / 8) - 2.5) * 1.9;
-      dummy.position.set(rx, py + 0.05, rz);
-      dummy.scale.set(1, 0.8 + (i % 3) * 0.2, 1);
-      dummy.rotation.y = i * 0.9;
-      dummy.updateMatrix();
-      riceMesh.setMatrixAt(rIdx++, dummy.matrix);
-    }
-    const farmer = makeSimpleHuman(0x2f5f7a, 0xd4b26a);
-    farmer.position.set(px + (rIdx % 2 === 0 ? -2 : 2), py + 0.1, pz);
-    scene.add(farmer);
-    animatedFarmers.push({ mesh: farmer, phase: rIdx * 0.7, baseY: py + 0.1 });
-  });
-  scene.add(riceMesh);
 
-  // Small Fruit Orchard (สวนผลไม้) behind paddies
-  const orchardTreeMat = new THREE.MeshStandardMaterial({ color: 0x2f6b28, roughness: 0.85 });
-  const mangoMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 });
-  for (let i = 0; i < 8; i++) {
-    const tx = -90 + (i % 4) * 9.5;
-    const tz = -16 + Math.floor(i / 4) * 10;
+    // Real photoscanned golden rice crop clumps (Poly Haven grass_medium_01!)
+    if (extModels.riceCrop) {
+      for (let i = 0; i < 16; i++) {
+        const rx = px + ((i % 4) - 1.5) * 2.5;
+        const rz = pz + (Math.floor(i / 4) - 1.5) * 2.9;
+        const clump = extModels.riceCrop.clone(true);
+        clump.position.set(rx, py + 0.05, rz);
+        clump.rotation.y = (i * 1.1) + pIdx;
+        clump.scale.setScalar(1.15 + (i % 3) * 0.22);
+        scene.add(clump);
+      }
+    }
+    if (extModels.fern) {
+      const fn = extModels.fern.clone(true);
+      fn.position.set(px + 5.6, py + 0.05, pz + 5.8);
+      fn.scale.setScalar(1.1);
+      scene.add(fn);
+    }
+
+    // Real human Farmer with straw Ngob hat!
+    const farmer = makeRealHuman({ robeColor: 0x2a5878, ngob: true });
+    farmer.position.set(px + (pIdx % 2 === 0 ? -2.2 : 2.2), py + 0.08, pz);
+    scene.add(farmer);
+    animatedFarmers.push({ mesh: farmer, phase: pIdx * 1.2, baseY: py + 0.08 });
+  });
+
+  // Orchard with real fern undergrowth & banana bunches!
+  for (let i = 0; i < 6; i++) {
+    const tx = -90 + (i % 3) * 11;
+    const tz = -15 + Math.floor(i / 3) * 9.5;
     const ty = getTerrainHeight(tx, tz);
-    const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 3.2, 6), woodMat);
-    tr.position.set(tx, ty + 1.6, tz);
-    scene.add(tr);
-    const cr = new THREE.Mesh(new THREE.SphereGeometry(2.1, 7, 6), orchardTreeMat);
-    cr.position.set(tx, ty + 3.9, tz);
-    scene.add(cr);
-    const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.22, 5, 5), mangoMat);
-    fruit.position.set(tx + 0.9, ty + 3.2, tz + 1.0);
-    scene.add(fruit);
+    if (extModels.fern) {
+      const fn = extModels.fern.clone(true);
+      fn.position.set(tx, ty, tz);
+      fn.scale.setScalar(1.55);
+      scene.add(fn);
+    }
+    if (extModels.bananas) {
+      const bn = extModels.bananas.clone(true);
+      bn.position.set(tx + 0.8, ty + 0.2, tz + 0.6);
+      scene.add(bn);
+    }
   }
 
   // --------------------------------------------------------------------------
-  // 3. AYUTTHAYA TEMPLE COMPLEX & MONKS (วัดวาอาราม พระเจดีย์ทอง & พระสงฆ์ x=74, z=-18)
+  // 3. AYUTTHAYA TEMPLE COMPLEX & REAL HUMAN MONKS (วัดพระเจดีย์ทอง & พระสงฆ์ x=74, z=-18)
   // --------------------------------------------------------------------------
   const templeCenter = new THREE.Vector3(74, 0.8, -18);
   {
@@ -166,38 +244,31 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
     const tg = new THREE.Group();
     tg.position.set(74, ty, -18);
 
-    // Gleaming Golden Ayutthaya Chedi (พระเจดีย์ทรงลังกาสีทอง)
     const cBase = new THREE.Mesh(new THREE.BoxGeometry(9.0, 2.2, 9.0), whiteMat);
     cBase.position.set(-8, 1.1, -6);
     tg.add(cBase);
-    const cBell = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 3.6, 5.2, 14), goldMat);
+    const cBell = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 3.6, 5.2, 16), goldMat);
     cBell.position.set(-8, 4.8, -6);
     tg.add(cBell);
-    const cSpire = new THREE.Mesh(new THREE.ConeGeometry(1.3, 8.2, 12), goldMat);
+    const cSpire = new THREE.Mesh(new THREE.ConeGeometry(1.3, 8.2, 14), goldMat);
     cSpire.position.set(-8, 11.4, -6);
     tg.add(cSpire);
 
-    // Ubosot Hall (พระอุโบสถ) with brass Buddha inside!
     const uFloor = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.8, 15.0), whiteMat);
     uFloor.position.set(5, 0.4, 0);
     tg.add(uFloor);
     [[-4.2, -5.5], [4.2, -5.5], [-4.2, 0], [4.2, 0], [-4.2, 5.5], [4.2, 5.5]].forEach(([px, pz]) => {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 5.4, 8), whiteMat);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 5.4, 10), whiteMat);
       col.position.set(5 + px, 3.5, pz);
       tg.add(col);
     });
     const r1 = new THREE.Mesh(new THREE.ConeGeometry(9.2, 4.2, 4), redRoofMat);
-    r1.rotation.y = Math.PI / 4;
-    r1.scale.set(1.0, 1.0, 1.35);
-    r1.position.set(5, 8.2, 0);
+    r1.rotation.y = Math.PI / 4; r1.scale.set(1.0, 1.0, 1.35); r1.position.set(5, 8.2, 0);
     tg.add(r1);
     const r2 = new THREE.Mesh(new THREE.ConeGeometry(6.2, 3.2, 4), goldMat);
-    r2.rotation.y = Math.PI / 4;
-    r2.scale.set(1.0, 1.0, 1.3);
-    r2.position.set(5, 10.6, 0);
+    r2.rotation.y = Math.PI / 4; r2.scale.set(1.0, 1.0, 1.3); r2.position.set(5, 10.6, 0);
     tg.add(r2);
 
-    // Temple Statue (reuses real brass deity if loaded!)
     const shrinePed = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.4, 2.2), goldMat);
     shrinePed.position.set(5, 1.5, -4.5);
     tg.add(shrinePed);
@@ -206,33 +277,22 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
       bStat.scale.setScalar(0.75);
       bStat.position.set(5, 2.2, -4.5);
       tg.add(bStat);
-    } else {
-      const bHead = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 10), goldMat);
-      bHead.position.set(5, 3.2, -4.5);
-      tg.add(bHead);
     }
     scene.add(tg);
 
-    // 4 Saffron-Robed Monks (พระสงฆ์) — 2 meditating, 2 strolling peacefully!
+    // 4 Real Human Saffron-Robed Monks (พระสงฆ์)
     [[-3, 3], [1, 3], [-10, 6], [10, 8]].forEach(([ox, oz], idx) => {
-      const monk = makeSimpleHuman(0xe67e22, null);
+      const monk = makeRealHuman({ robeColor: 0xe67e22 });
       const mx = 74 + ox, mz = -18 + oz;
       const my = getTerrainHeight(mx, mz);
       monk.position.set(mx, my, mz);
       scene.add(monk);
-      animatedMonks.push({
-        mesh: monk,
-        cx: mx,
-        cz: mz,
-        baseY: my,
-        phase: idx * 1.6,
-        strolls: idx >= 2,
-      });
+      animatedMonks.push({ mesh: monk, cx: mx, cz: mz, baseY: my, phase: idx * 1.6, strolls: idx >= 2 });
     });
   }
 
   // --------------------------------------------------------------------------
-  // 4. RIVERSIDE VILLAGE CLINIC & DOCTORS (โรงพยาบาลชาวบ้าน & หมอ x=38, z=28)
+  // 4. RIVERSIDE VILLAGE CLINIC & REAL HUMAN DOCTORS (x=38, z=28)
   // --------------------------------------------------------------------------
   {
     const cx = 38, cz = 28;
@@ -257,28 +317,29 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
     const cross2 = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.1, 0.15), new THREE.MeshBasicMaterial({ color: 0x38d984 }));
     cross2.position.set(0, 3.3, 3.8);
     cg.add(cross2);
-    // 2 wooden treatment beds + herb pots
     [-2.4, 2.4].forEach((bx) => {
       const bed = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.45, 2.4), new THREE.MeshStandardMaterial({ color: 0xf4eee0 }));
       bed.position.set(bx, 0.72, -0.5);
       cg.add(bed);
     });
-    const mortar = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.45, 8), greenHerbMat);
-    mortar.position.set(0, 0.72, -2.2);
-    cg.add(mortar);
+    if (extModels.vase) {
+      const v = extModels.vase.clone(true);
+      v.position.set(0, 0.5, -2.2);
+      cg.add(v);
+    }
     scene.add(cg);
 
-    // 2 Village Herbal Doctors (หมอพื้นบ้าน)
-    [-1.4, 1.4].forEach((ox, idx) => {
-      const doc = makeSimpleHuman(0x2d8a5e, null);
-      doc.position.set(cx + ox, cy + 0.5, cz + 1.2);
+    // 2 Real Human Village Herbal Doctors (หมอพื้นบ้าน)
+    [-1.6, 1.6].forEach((ox, idx) => {
+      const doc = makeRealHuman({ robeColor: 0x268a5c, female: idx === 1 });
+      doc.position.set(cx + ox, cy + 0.5, cz + 1.4);
       scene.add(doc);
       animatedDoctors.push({ mesh: doc, phase: idx * 2.1, baseY: cy + 0.5 });
     });
   }
 
   // --------------------------------------------------------------------------
-  // 5. ANIMATED WOODEN THAI ROWING SAMPANS (เรือพายล่องแม่น้ำรอบคูเมือง)
+  // 5. REAL CC0 WOODEN ROWBOATS (rowboat.glb + real human paddlers!)
   // --------------------------------------------------------------------------
   const waterY = ayutthaya?.waterLevel ?? -0.35;
   const boatRoutes = [
@@ -291,23 +352,18 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
   ];
   boatRoutes.forEach((rt, idx) => {
     const bg = new THREE.Group();
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.55, 4.6), woodMat);
-    hull.position.y = 0.22;
-    bg.add(hull);
-    const bow = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.3, 4), woodMat);
-    bow.rotation.x = Math.PI / 2;
-    bow.position.set(0, 0.35, 2.8);
-    bg.add(bow);
-    const paddler = makeSimpleHuman(idx % 2 === 0 ? 0x2563a8 : 0x8f2d24, 0xd4b26a);
-    paddler.scale.setScalar(0.88);
-    paddler.position.set(0, 0.2, -0.4);
+    if (extModels.rowboat) {
+      const rb = extModels.rowboat.clone(true);
+      rb.scale.setScalar(1.35);
+      rb.position.y = 0.0;
+      bg.add(rb);
+    }
+    const paddler = makeRealHuman({ robeColor: idx % 2 === 0 ? 0x2563a8 : 0x8f2d24, ngob: true, scale: 0.92 });
+    paddler.position.set(0, -0.15, -0.25);
     bg.add(paddler);
-    const oar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 2.4), woodMat);
-    oar.position.set(0.75, 0.65, -0.2);
-    bg.add(oar);
-    bg.position.y = waterY + 0.05;
+    bg.position.y = waterY + 0.08;
     scene.add(bg);
-    animatedBoats.push({ group: bg, oar, route: rt, t: rt.phase });
+    animatedBoats.push({ group: bg, route: rt, t: rt.phase });
   });
 
   let voiceTimer = 0;
@@ -316,8 +372,8 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
     templeCenter,
     update(dt, playerPos, audio) {
       voiceTimer = Math.max(0, voiceTimer - dt);
+      animatedMixers.forEach((mx) => mx.update(dt));
 
-      // Gentle ambient life voice lines when player visits Market or Temple
       if (audio && playerPos && voiceTimer <= 0) {
         if (playerPos.distanceTo(marketCenter) < 16) {
           audio.playVoice?.('market_life', 45000);
@@ -335,20 +391,19 @@ export function buildAyutthayaLivingWorld(scene, mats, externalAssets, getTerrai
         const posAlong = THREE.MathUtils.lerp(b.route.start, b.route.end, ping);
         if (b.route.axis === 'x') {
           b.group.position.x = posAlong;
-          b.group.position.z = b.route.fixed + (b.route.fixed === 0 ? 0 : 0);
+          b.group.position.z = b.route.fixed;
           b.group.rotation.y = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
         } else {
           b.group.position.x = b.route.fixed;
           b.group.position.z = posAlong;
           b.group.rotation.y = dir > 0 ? 0 : Math.PI;
         }
-        b.group.position.y = waterY + 0.05 + Math.sin(b.t * 14) * 0.05;
-        b.oar.rotation.x = Math.sin(b.t * 22) * 0.48;
+        b.group.position.y = waterY + 0.08 + Math.sin(b.t * 14) * 0.06;
       });
 
       animatedFarmers.forEach((f) => {
         f.phase += dt * 1.9;
-        f.mesh.rotation.x = 0.25 + Math.sin(f.phase) * 0.14;
+        f.mesh.rotation.x = 0.14 + Math.sin(f.phase) * 0.08;
       });
 
       animatedMonks.forEach((m) => {
