@@ -1,17 +1,18 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { GameAudio } from './audio.js?v=10';
-import { buildGrandHorKhamComplex } from './buildings.js?v=10';
-import { EntityManager, createHeadgear } from './entities.js?v=10';
+import { GameAudio } from './audio.js?v=11';
+import { buildGrandHorKhamComplex } from './buildings.js?v=11';
+import { EntityManager, createHeadgear } from './entities.js?v=11';
 import { WildlifeManager } from './wildlife.js';
-import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=10';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=11';
+import { buildCaribbeanWorld } from './caribbean.js?v=11';
 import { buildHorseMesh } from './mounts.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { VFXManager } from './vfx.js?v=10';
+import { VFXManager } from './vfx.js?v=11';
 import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
-import { loadAllExternalAssets } from './assets_loader.js';
-import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=10';
+import { loadAllExternalAssets } from './assets_loader.js?v=11';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=11';
 
 // ============================================================================
 // 1. FALLBACK PROCEDURAL TEXTURES
@@ -67,7 +68,7 @@ const textures = {
 // ============================================================================
 const container = document.getElementById('canvas-container');
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(80, window.innerWidth / window.innerHeight, 0.1, 650);
+const camera = new THREE.PerspectiveCamera(80, window.innerWidth / window.innerHeight, 0.1, 1400);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -84,7 +85,7 @@ scene.add(sky);
 const cosmicSkyDome = createCosmicSkyDome();
 scene.add(cosmicSkyDome);
 
-const fog = new THREE.FogExp2(0xd9a878, 0.0046);
+const fog = new THREE.FogExp2(0xd9a878, 0.0018);
 scene.fog = fog;
 
 const sunLight = new THREE.DirectionalLight(0xffcf87, 3.1);
@@ -126,7 +127,12 @@ function getBaseTerrainHeight(x, z) {
     const trailFlatten = 1.0 - THREE.MathUtils.smoothstep(distToTrail, 2.5, 8.0);
     h = THREE.MathUtils.lerp(h, Math.max(0.2, h * 0.15), trailFlatten);
   }
-  return THREE.MathUtils.lerp(0.8, Math.max(-1.0, h), palaceBlend);
+  const base = THREE.MathUtils.lerp(0.8, Math.max(-1.0, h), palaceBlend);
+  if (x > 110) {
+    const seaDrop = THREE.MathUtils.smoothstep(x, 110, 145);
+    return THREE.MathUtils.lerp(base, -8.0, seaDrop);
+  }
+  return base;
 }
 
 function getTerrainHeight(x, z) {
@@ -143,7 +149,7 @@ function getTerrainHeight(x, z) {
   return y;
 }
 
-const terrainGeo = new THREE.PlaneGeometry(320, 320, 108, 108); // High-res deformable terrain!
+const terrainGeo = new THREE.PlaneGeometry(1000, 1000, 128, 128); // Massive 1000x1000 deformable world!
 terrainGeo.rotateX(-Math.PI / 2);
 const posAttr = terrainGeo.attributes.position;
 const colAttr = new THREE.Float32BufferAttribute(new Float32Array(posAttr.count * 3), 3);
@@ -225,6 +231,7 @@ function createTerrainCrater(center, radius = 7.5, depth = 2.2) {
 // ============================================================================
 let palace = null;
 let ayutthaya = null;
+let caribbean = null;
 let entities = null;
 let wildlife = null;
 let playerAvatar = null;
@@ -254,6 +261,10 @@ const btnStart = document.getElementById('btn-start');
 let kills = 0, destroyedBuildings = 0, destroyedTrees = 0, shakeIntensity = 0, toastTimer = null;
 
 function getWalkableGroundY(x, z) {
+  if (x > 115 && caribbean?.getIslandGroundY) {
+    const islY = caribbean.getIslandGroundY(x, z);
+    if (islY !== null) return islY;
+  }
   if (ayutthaya?.isOnBridge && ayutthaya.isOnBridge(x, z)) return 0.95;
   if (palace) {
     const structY = palace.getStructureFloorY(x, z);
@@ -564,14 +575,21 @@ async function initWorld() {
     if (h.colliders) h.colliders.forEach((c) => palace.colliders.push(c));
   });
 
-  // Populate ULTRA-FAST InstancedMesh Forest (260 Destructible Trees in just 3 draw calls = 60 FPS!)
+  // Build Caribbean Ocean, Islands, Sea Fortresses, Pirate & Navy Fleets & Summonable Ship!
+  caribbean = buildCaribbeanWorld(scene, externalAssets, vfx, audio, {
+    showToast,
+    onKill: () => { kills++; killCountEl.textContent = kills; },
+  });
+
+  // Populate ULTRA-FAST InstancedMesh Forest (420 Destructible Trees across vast landmass in just 3 draw calls = 60 FPS!)
   const rand = seededRand(2026);
-  for (let i = 0; i < 260; i++) {
-    const x = (rand() - 0.5) * 230, z = -100 + rand() * 200;
+  for (let i = 0; i < 420; i++) {
+    const x = -280 + rand() * 380, z = -260 + rand() * 520;
+    if (x > 105) continue;
     if (Math.abs(x) < 58 && z < -6 && z > -118) continue;
     if (z < 20 && z > -18 && Math.abs(x) < 20) continue;
     if (z >= -16 && Math.abs(x - trailCenterX(z)) < 7.0) continue;
-    destructibleTrees.push({ x, y: getTerrainHeight(x, z), z, s: 0.8 + rand() * 1.1, rot: rand() * Math.PI * 2, alive: true });
+    destructibleTrees.push({ x, y: getTerrainHeight(x, z), z, s: 0.8 + rand() * 1.15, rot: rand() * Math.PI * 2, alive: true });
   }
 
   const tGeo = new THREE.CylinderGeometry(0.28, 0.52, 6.0, 6); tGeo.translate(0, 3.0, 0);
@@ -725,6 +743,14 @@ async function initWorld() {
       setYoutubeBgm(MAHABHARATA_YT_ID);
       audio.setSingerVolume(0);
       showToast('⚡🏹 มหาสงครามมหาภารตะ! อรชุน กรรณะ อัศวัตถามา และภีษมะ ปรากฏกาย!');
+    },
+    onMahabharataDefeated: () => {
+      mahabharataBgmActive = false;
+      currentBgmTrack = null;
+      setYoutubeBgm(null);
+      audio.playSuryaCharge?.(1.6);
+      flashScreen('rgba(255, 236, 150, 0.72)', 0.72);
+      showToast('✨🌌 มหาศึกสิ้นสุด! ท้องฟ้าแหวกเปิดสวรรค์ แสงทองสาดลงมา เหล่ามหาเทพเสด็จคืนสู่สรวงสวรรค์!');
     },
     showToast,
   });
@@ -1225,10 +1251,10 @@ function launchSuryaChakraNow() {
 const presetKeys = ['golden', 'morning', 'noon', 'night'];
 let presetIdx = 0;
 const presets = {
-  golden: { name: 'แสงเย็นสีทอง', elevation: 10, azimuth: 205, turbidity: 8.5, rayleigh: 2.8, mie: 0.006, sunColor: 0xffb866, sunInt: 3.2, hemiSky: 0xffd29d, hemiGround: 0x2a3520, hemiInt: 0.9, fogColor: 0xd9a878, fogDensity: 0.0046, exposure: 1.05, lampInt: 14 },
-  morning: { name: 'หมอกยามเช้า', elevation: 16, azimuth: 110, turbidity: 5.5, rayleigh: 1.9, mie: 0.008, sunColor: 0xfff0d4, sunInt: 2.4, hemiSky: 0xcbe3ff, hemiGround: 0x354730, hemiInt: 1.05, fogColor: 0xc8d8df, fogDensity: 0.0075, exposure: 1.0, lampInt: 4 },
-  noon: { name: 'กลางวันแจ่มใส', elevation: 58, azimuth: 165, turbidity: 3.0, rayleigh: 1.2, mie: 0.003, sunColor: 0xffffff, sunInt: 3.4, hemiSky: 0x99ccff, hemiGround: 0x3a4d2c, hemiInt: 1.1, fogColor: 0xbdd5e8, fogDensity: 0.0028, exposure: 0.95, lampInt: 0 },
-  night: { name: 'กลางคืนประดับไฟ', elevation: -4, azimuth: 210, turbidity: 10, rayleigh: 0.6, mie: 0.005, sunColor: 0x6c88c4, sunInt: 0.4, hemiSky: 0x1e2c4a, hemiGround: 0x0d120c, hemiInt: 0.48, fogColor: 0x0c1322, fogDensity: 0.0068, exposure: 0.92, lampInt: 44 },
+  golden: { name: 'แสงเย็นสีทอง', elevation: 10, azimuth: 205, turbidity: 8.5, rayleigh: 2.8, mie: 0.006, sunColor: 0xffb866, sunInt: 3.2, hemiSky: 0xffd29d, hemiGround: 0x2a3520, hemiInt: 0.9, fogColor: 0xd9a878, fogDensity: 0.0018, exposure: 1.05, lampInt: 14 },
+  morning: { name: 'หมอกยามเช้า', elevation: 16, azimuth: 110, turbidity: 5.5, rayleigh: 1.9, mie: 0.008, sunColor: 0xfff0d4, sunInt: 2.4, hemiSky: 0xcbe3ff, hemiGround: 0x354730, hemiInt: 1.05, fogColor: 0xc8d8df, fogDensity: 0.0028, exposure: 1.0, lampInt: 4 },
+  noon: { name: 'กลางวันแจ่มใส', elevation: 58, azimuth: 165, turbidity: 3.0, rayleigh: 1.2, mie: 0.003, sunColor: 0xffffff, sunInt: 3.4, hemiSky: 0x99ccff, hemiGround: 0x3a4d2c, hemiInt: 1.1, fogColor: 0xbdd5e8, fogDensity: 0.0012, exposure: 0.95, lampInt: 0 },
+  night: { name: 'กลางคืนประดับไฟ', elevation: -4, azimuth: 210, turbidity: 10, rayleigh: 0.6, mie: 0.005, sunColor: 0x6c88c4, sunInt: 0.4, hemiSky: 0x1e2c4a, hemiGround: 0x0d120c, hemiInt: 0.48, fogColor: 0x0c1322, fogDensity: 0.0028, exposure: 0.92, lampInt: 44 },
 };
 const timeLabel = document.getElementById('time-label');
 function applyPreset(key) {
@@ -1286,6 +1312,10 @@ function updateMobileToggleLabel() {
 updateMobileToggleLabel();
 
 function performPrimaryAttack() {
+  if (caribbean?.isSailingPlayerShip && caribbean.isSailingPlayerShip()) {
+    caribbean.firePlayerShipBroadsides();
+    return;
+  }
   if (activeWeapon === 1) attackSword();
   else if (activeWeapon === 2) attackGun();
   else if (activeWeapon === 3) castLightning();
@@ -1389,6 +1419,7 @@ btnStart.addEventListener('click', () => {
 });
 document.getElementById('btn-restore-city')?.addEventListener('click', () => restoreCityNow());
 document.getElementById('btn-restart-game')?.addEventListener('click', () => window.location.reload());
+document.getElementById('hud-btn-ship')?.addEventListener('click', (e) => { e.stopPropagation(); caribbean?.summonOrTogglePlayerShip(camera.position); });
 document.getElementById('hud-btn-cam')?.addEventListener('click', (e) => { e.stopPropagation(); toggleThirdPerson(); });
 document.getElementById('hud-btn-pray')?.addEventListener('click', (e) => { e.stopPropagation(); prayAtDevalaya(); });
 document.getElementById('hud-btn-restore')?.addEventListener('click', (e) => { e.stopPropagation(); restoreCityNow(); });
@@ -1509,6 +1540,7 @@ bindMobileBtn('m-throne', () => toggleThroneMode());
 bindMobileBtn('m-horse', () => toggleMountHorse());
 bindMobileBtn('m-cam', () => toggleThirdPerson());
 bindMobileBtn('m-pray', () => prayAtDevalaya());
+bindMobileBtn('m-ship', () => caribbean?.summonOrTogglePlayerShip(camera.position));
 
 document.getElementById('btn-fullscreen').addEventListener('click', () => {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
@@ -1548,6 +1580,7 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'KeyP' && isPlaying()) restoreCityNow();
   if (e.code === 'KeyC' && isPlaying()) toggleThirdPerson();
   if (e.code === 'KeyB' && isPlaying()) prayAtDevalaya();
+  if (e.code === 'KeyN' && isPlaying()) caribbean?.summonOrTogglePlayerShip(camera.position);
   if (e.code === 'KeyV' && isPlaying()) castSuryaChakra();
   if (e.code === 'KeyX' && isPlaying()) toggleMountHorse();
   if (e.code === 'KeyQ' && isPlaying()) castLightning();
@@ -1748,10 +1781,13 @@ function animate() {
     const moveF = ((keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0)) + mobileMoveF;
     const moveR = ((keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0)) + mobileMoveR;
     const isMoving = Math.abs(moveF) > 0.08 || Math.abs(moveR) > 0.08;
-    const inWater = !!(ayutthaya?.isInRiver && ayutthaya.isInRiver(camera.position.x, camera.position.z));
+    const inWater = !!(
+      (ayutthaya?.isInRiver && ayutthaya.isInRiver(camera.position.x, camera.position.z)) ||
+      (caribbean?.isInOcean && caribbean.isInOcean(camera.position.x, camera.position.z) && !caribbean.isSailingPlayerShip())
+    );
     if (inWater && isRidingHorse) {
       isRidingHorse = false;
-      showToast('🌊 ลงจากม้าเพื่อว่ายน้ำข้ามแม่น้ำคูเมือง!');
+      showToast('🌊 ลงจากม้าเพื่อว่ายน้ำข้ามน้ำ!');
     }
     if (isFlying && isRidingHorse) isRidingHorse = false;
     const isSprinting = ((keys['ShiftLeft'] || keys['ShiftRight']) || mobileSprint) && isMoving && !inWater;
@@ -1765,14 +1801,19 @@ function animate() {
       camera.updateProjectionMatrix();
     }
 
-    if (isFlying) {
+    if (caribbean?.isSailingPlayerShip && caribbean.isSailingPlayerShip()) {
+      caribbean.update(dt, camera.position, moveF, moveR);
+      const helm = caribbean.getPlayerShipHelmPos();
+      if (helm) camera.position.copy(helm);
+      locationLabel.textContent = '⛵ กำลังแล่นเรือสำเภาหลวงในมหาสมุทรแคริบเบียน!';
+    } else if (isFlying) {
       // Full 3D flight along look direction + Space up / Ctrl or Z down!
       camera.getWorldDirection(forwardVec); forwardVec.normalize();
       rightVec.crossVectors(forwardVec, camera.up).normalize();
       moveVec.set(0, 0, 0).addScaledVector(forwardVec, moveF).addScaledVector(rightVec, moveR);
       if (moveVec.lengthSq() > 0) moveVec.normalize().multiplyScalar(speed * dt);
-      const nx = THREE.MathUtils.clamp(camera.position.x + moveVec.x, -145, 145);
-      const nz = THREE.MathUtils.clamp(camera.position.z + moveVec.z, -145, 145);
+      const nx = THREE.MathUtils.clamp(camera.position.x + moveVec.x, -260, 540);
+      const nz = THREE.MathUtils.clamp(camera.position.z + moveVec.z, -340, 340);
       camera.position.x = nx;
       camera.position.z = nz;
       camera.position.y += moveVec.y;
@@ -1788,8 +1829,8 @@ function animate() {
       moveVec.set(0, 0, 0).addScaledVector(forwardVec, moveF).addScaledVector(rightVec, moveR);
       if (moveVec.lengthSq() > 0) moveVec.normalize().multiplyScalar(speed * dt);
 
-      const nx = THREE.MathUtils.clamp(camera.position.x + moveVec.x, -140, 140);
-      const nz = THREE.MathUtils.clamp(camera.position.z + moveVec.z, -140, 140);
+      const nx = THREE.MathUtils.clamp(camera.position.x + moveVec.x, -260, 540);
+      const nz = THREE.MathUtils.clamp(camera.position.z + moveVec.z, -340, 340);
       if (!hitsWall(nx, camera.position.z, camera.position.y)) camera.position.x = nx;
       if (!hitsWall(camera.position.x, nz, camera.position.y)) camera.position.z = nz;
 
@@ -1852,7 +1893,9 @@ function animate() {
     const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
     compassDir.textContent = dirs[Math.round((((Math.atan2(look.x, -look.z) * 180) / Math.PI) + 360) % 360 / 45) % 8];
 
-    if (isFlying && camera.position.y > gY + 6) {
+    if (caribbean?.isSailingPlayerShip && caribbean.isSailingPlayerShip()) {
+      locationLabel.textContent = '⛵ กำลังแล่นเรือสำเภาหลวงในมหาสมุทรแคริบเบียน!';
+    } else if (isFlying && camera.position.y > gY + 6) {
       locationLabel.textContent = '☁️ กำลังลอยตัวเหนือสมรภูมิหอคำ';
     } else if (secretAltarPos && camera.position.distanceTo(secretAltarPos) < 12) {
       locationLabel.textContent = '✨ จุดลับในป่า: แท่นอัญเชิญมหาเทพ (กด B อัญเชิญ 5 เทพ & บินได้!)';
@@ -1875,6 +1918,7 @@ function animate() {
   if (entities && isPlaying()) entities.update(dt, camera.position);
   if (wildlife && isPlaying()) wildlife.update(dt, camera.position);
   if (ayutthaya) ayutthaya.update(dt);
+  if (caribbean && !caribbean.isSailingPlayerShip()) caribbean.update(dt, camera.position, 0, 0);
   vfx.update(dt);
 
   if (palace?.cityBarrierMesh?.visible) {

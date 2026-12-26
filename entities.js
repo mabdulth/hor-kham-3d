@@ -115,6 +115,7 @@ export class EntityManager {
     this.breachChargeAnnounced = false;
     this.cityBarrierActive = false;
     this.deitiesSummoned = false;
+    this.heavensAscensionTriggered = false;
   }
 
   _isInsideCity(pos) {
@@ -1787,6 +1788,22 @@ export class EntityManager {
       this.mahabharataSpawned = true;
       this.spawnMahabharataBosses();
     }
+
+    // Grand Heavens Opening & Deity Ascension Finale once ALL Mahabharata bosses are defeated!
+    if (this.mahabharataSpawned && !this.heavensAscensionTriggered) {
+      const livingMaha = this.enemies.filter((e) => e.alive && e.isMahabharata);
+      if (livingMaha.length === 0) {
+        this.heavensAscensionTriggered = true;
+        this.vfx.spawnHeavensOpeningVFX(new THREE.Vector3(playerPos.x, 0, playerPos.z));
+        this.allies.forEach((al) => {
+          if (al.alive && al.isDeity) {
+            al.ascending = true;
+            al.ascendTimer = 0;
+          }
+        });
+        if (this.cb.onMahabharataDefeated) this.cb.onMahabharataDefeated();
+      }
+    }
     this.villagers.forEach((v) => {
       if (!v.alive) return;
       if (v.group.position.distanceTo(playerPos) < 85 && v.mixer) v.mixer.update(dt);
@@ -1816,10 +1833,33 @@ export class EntityManager {
           return;
         }
       }
-      // Gentle idle sway near riverside home
-      v.wanderPhase += dt * 1.3;
-      v.group.rotation.y = Math.sin(v.wanderPhase * 0.6) * 0.5;
-      this._setAnim(v, 'Idle');
+      // Living World Villager Routine: stroll calmly near home, pause to look around!
+      if (!v.roamTarget || v.roamWait > 0) {
+        v.roamWait = (v.roamWait || 0) - dt;
+        v.wanderPhase += dt * 1.1;
+        v.group.rotation.y = Math.sin(v.wanderPhase * 0.6) * 0.65;
+        this._setAnim(v, 'Idle');
+        if (v.roamWait <= 0 && v.homePos) {
+          v.roamTarget = new THREE.Vector3(
+            v.homePos.x + (Math.random() - 0.5) * 14,
+            v.homePos.y,
+            v.homePos.z + (Math.random() - 0.5) * 12
+          );
+        }
+      } else {
+        const dx = v.roamTarget.x - v.group.position.x;
+        const dz = v.roamTarget.z - v.group.position.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 1.2) {
+          v.roamTarget = null;
+          v.roamWait = 2.2 + Math.random() * 3.0;
+          this._setAnim(v, 'Idle');
+        } else {
+          v.group.rotation.y = Math.atan2(dx, dz);
+          this._setAnim(v, 'Walk');
+          this._moveEntitySafe(v, dx, dz, 2.3, dt, 0.55);
+        }
+      }
     });
 
     // 3. ENEMIES UPDATE
@@ -1830,7 +1870,7 @@ export class EntityManager {
       const distToPlayer = e.group.position.distanceTo(playerPos);
       if (distToPlayer < 85 && e.mixer) e.mixer.update(dt);
 
-      // Court Ladies & Queen: calm royal posture (NO dancing!), never attack!
+      // Court Ladies & Queen: calm graceful walking inside pavilions/gardens (NO dancing!), never attack!
       if (e.isNonCombatant) {
         if (e.isQueen) {
           e.group.position.set(3.3, this.getGroundY(0, -80) + 0.92, -86.2);
@@ -1838,13 +1878,33 @@ export class EntityManager {
           e.model.rotation.x = 0;
           return;
         }
-        e.wanderPhase += dt * 1.2;
-        e.group.rotation.y = Math.sin(e.wanderPhase * 0.5) * 0.16;
-        e.group.position.y = this.getGroundY(e.group.position.x, e.group.position.z);
         if (distToPlayer < 6.0) {
           e.model.rotation.x = 0.24;
+          return;
+        }
+        e.model.rotation.x = 0;
+        if (!e.roamTarget || e.roamWait > 0) {
+          e.roamWait = (e.roamWait || 0) - dt;
+          e.wanderPhase += dt * 0.9;
+          e.group.rotation.y = Math.sin(e.wanderPhase * 0.5) * 0.35;
+          if (e.roamWait <= 0 && e.homePos) {
+            e.roamTarget = new THREE.Vector3(
+              e.homePos.x + (Math.random() - 0.5) * 6.0,
+              e.homePos.y,
+              e.homePos.z + (Math.random() - 0.5) * 6.0
+            );
+          }
         } else {
-          e.model.rotation.x = 0;
+          const dx = e.roamTarget.x - e.group.position.x;
+          const dz = e.roamTarget.z - e.group.position.z;
+          const d = Math.hypot(dx, dz);
+          if (d < 0.7) {
+            e.roamTarget = null;
+            e.roamWait = 2.5 + Math.random() * 3.5;
+          } else {
+            e.group.rotation.y = Math.atan2(dx, dz);
+            this._moveEntitySafe(e, dx, dz, 1.35, dt, 0.5);
+          }
         }
         return;
       }
@@ -2140,7 +2200,32 @@ export class EntityManager {
           }
         }
       } else {
-        this._setAnim(e, 'Idle');
+        // Living patrol around guard anchor when not in combat!
+        if (!e.patrolHome) e.patrolHome = e.group.position.clone();
+        if (!e.roamTarget || e.roamWait > 0) {
+          e.roamWait = (e.roamWait || 0) - dt;
+          this._setAnim(e, 'Idle');
+          if (e.roamWait <= 0) {
+            e.roamTarget = new THREE.Vector3(
+              e.patrolHome.x + (Math.random() - 0.5) * 10,
+              e.patrolHome.y,
+              e.patrolHome.z + (Math.random() - 0.5) * 10
+            );
+          }
+        } else {
+          const dx = e.roamTarget.x - e.group.position.x;
+          const dz = e.roamTarget.z - e.group.position.z;
+          const d = Math.hypot(dx, dz);
+          if (d < 1.0) {
+            e.roamTarget = null;
+            e.roamWait = 2.0 + Math.random() * 2.5;
+            this._setAnim(e, 'Idle');
+          } else {
+            e.group.rotation.y = Math.atan2(dx, dz);
+            this._setAnim(e, 'Walk');
+            this._moveEntitySafe(e, dx, dz, 2.1, dt, 0.6);
+          }
+        }
       }
     });
 
@@ -2151,8 +2236,23 @@ export class EntityManager {
       this._updateMeleeSlash(a, dt);
       a.cooldown = Math.max(0, a.cooldown - dt);
 
-      // 5 Allied Supreme Deities (Hovering, Immortal, World-Destroying Powers!)
+      // 5 Allied Supreme Deities (Hovering, Immortal, World-Destroying Powers & Ascension Finale!)
       if (a.isDeity) {
+        if (a.ascending) {
+          a.ascendTimer = (a.ascendTimer || 0) + dt;
+          a.group.position.y += 14 * dt;
+          a.group.rotation.y += dt * 1.1;
+          this._setAnim(a, 'Idle');
+          if (Math.random() < 0.35) {
+            this.vfx.spawnSparks(a.group.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 3, 6, 0xffe87a);
+          }
+          if (a.group.position.y > 125) {
+            this.scene.remove(a.group);
+            a.alive = false;
+            this._notifyAllyCount();
+          }
+          return;
+        }
         const hoverOff = 1.0 + Math.sin(performance.now() * 0.003 + (a.deityIdx || 0) * 1.4) * 0.35;
         let target = null;
         let bestDist = 160;
@@ -2380,7 +2480,7 @@ export class EntityManager {
         let gz = playerPos.z + a.offset[1];
         if (this.throneSeized && a.role === 'warrior' && !a.isRoyalBodyguard && !breached) {
           const idx = this.allies.indexOf(a);
-          const angle = idx * 1.1;
+          const angle = idx * 1.1 + performance.now() * 0.00018;
           gx = Math.cos(angle) * 20;
           gz = -72 + Math.sin(angle) * 20;
         }

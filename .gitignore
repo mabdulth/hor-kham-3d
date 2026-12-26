@@ -1,8 +1,7 @@
-# Exclude large unused Poly Haven assets (~980 MB) so cloud deploy stays tiny & fast (~22 MB)
+# Exclude large unused Poly Haven assets (~977 MB) so cloud deploy stays tiny & fast (~40 MB)
 assets/pine_tree_01/
 assets/island_tree_01/
 assets/fern_02/
-assets/brass_diya_lantern/
 assets/boulder_01/*.gltf
 assets/boulder_01/*.bin
 assets/boulder_01/textures/boulder_01_arm_1k.jpg

@@ -1,0 +1,474 @@
+import * as THREE from 'three';
+
+// ============================================================================
+// CARIBBEAN OCEAN WORLD (มหาสมุทรแคริบเบียน):
+// - Massive shimmering turquoise sea on the east side (x = 125..620)
+// - Golden shoreline beach & Royal Wooden Harbor Pier (ท่าเรือหลวง)
+// - 3 Tropical Islands (Tortuga Pirate Fort, Port Royal Navy Fort, Treasure Island)
+// - 6 Autonomous Sailing Galleons using REAL Poly Haven dutch_ship_medium!
+// - Dynamic Pirate vs Royal Navy Naval Battles & Coastal Fortress Cannon Duels
+// - Player-Summonable Sailable Royal Flagship (press N / ⛵ เรือ)!
+// ============================================================================
+export function buildCaribbeanWorld(scene, externalAssets, vfx, audio, callbacks = {}) {
+  const seaLevel = -0.35;
+  const shipProto = externalAssets?.models?.ship || null;
+  const cannonProto = externalAssets?.models?.cannon || null;
+  const barrelProto = externalAssets?.models?.barrel || null;
+  const harborPos = new THREE.Vector3(128, 0.8, -30);
+
+  // Fallback galleon silhouette only if external ship GLTF failed
+  function makeShipMesh(faction = 'navy') {
+    const g = new THREE.Group();
+    if (shipProto) {
+      const s = shipProto.clone(true);
+      s.scale.setScalar(1.0);
+      g.add(s);
+    } else {
+      const hull = new THREE.Mesh(
+        new THREE.BoxGeometry(6, 3.2, 18),
+        new THREE.MeshStandardMaterial({ color: faction === 'pirate' ? 0x2b1d14 : 0x5c361e, roughness: 0.78 })
+      );
+      hull.position.y = 1.2;
+      g.add(hull);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.35, 13, 6), new THREE.MeshStandardMaterial({ color: 0x3b2212 }));
+      mast.position.y = 7.5;
+      g.add(mast);
+      const sail = new THREE.Mesh(
+        new THREE.PlaneGeometry(8, 7),
+        new THREE.MeshStandardMaterial({ color: faction === 'pirate' ? 0x1e1b22 : 0xf5ecd8, side: THREE.DoubleSide })
+      );
+      sail.position.set(0, 8.5, 0.4);
+      g.add(sail);
+    }
+
+    // Faction pennant flag high above the mainmast for instant identification!
+    const flagCol = faction === 'pirate' ? 0x141414 : (faction === 'player' ? 0xffc83b : 0x1e40af);
+    const trimCol = faction === 'pirate' ? 0xd92626 : (faction === 'player' ? 0x7d1212 : 0xfacc15);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4.2, 5), new THREE.MeshStandardMaterial({ color: trimCol }));
+    pole.position.set(0, 17.5, 0);
+    g.add(pole);
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.5, 3.2), new THREE.MeshBasicMaterial({ color: flagCol }));
+    flag.position.set(0, 18.8, -1.6);
+    g.add(flag);
+    return g;
+  }
+
+  // 1. Massive Shimmering Turquoise Caribbean Ocean Plane
+  const oceanMat = new THREE.MeshStandardMaterial({
+    color: 0x0ea5c6,
+    emissive: new THREE.Color(0x033c54),
+    emissiveIntensity: 0.35,
+    roughness: 0.16,
+    metalness: 0.48,
+    transparent: true,
+    opacity: 0.9,
+  });
+  const ocean = new THREE.Mesh(new THREE.PlaneGeometry(520, 860, 1, 1), oceanMat);
+  ocean.rotation.x = -Math.PI / 2;
+  ocean.position.set(378, seaLevel, 0);
+  scene.add(ocean);
+
+  // Golden sandy beach strip blending land into sea
+  const beach = new THREE.Mesh(
+    new THREE.PlaneGeometry(24, 720),
+    new THREE.MeshStandardMaterial({ color: 0xdec287, roughness: 0.94 })
+  );
+  beach.rotation.x = -Math.PI / 2;
+  beach.position.set(118, 0.12, 0);
+  scene.add(beach);
+
+  // 2. Royal Wooden Harbor Pier (ท่าเรือหลวง — summon ship here!)
+  const pierGroup = new THREE.Group();
+  pierGroup.position.set(128, 0.6, -30);
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3820, roughness: 0.85 });
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(30, 0.55, 8), woodMat);
+  deck.position.set(12, 0, 0);
+  pierGroup.add(deck);
+  for (let px = -2; px <= 26; px += 7) {
+    [-3.4, 3.4].forEach((pz) => {
+      const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 4.2, 6), woodMat);
+      piling.position.set(px, -1.5, pz);
+      pierGroup.add(piling);
+    });
+  }
+  if (barrelProto) {
+    [[4, 2.5], [5.4, 2.4], [18, -2.6], [19.4, -2.4]].forEach(([bx, bz]) => {
+      const b = barrelProto.clone(true);
+      b.position.set(bx, 0.28, bz);
+      pierGroup.add(b);
+    });
+  }
+  // Golden beacon pillar on pier tip so player spots the harbor easily!
+  const beacon = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.45, 0.85, 36, 8, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.18, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  beacon.position.set(25, 18, 0);
+  pierGroup.add(beacon);
+  scene.add(pierGroup);
+
+  // 3. Three Tropical Caribbean Islands + 2 Destructible Coastal Stone Sea Fortresses
+  const islandSpecs = [
+    { name: 'เกาะโจรสลัด Tortuga', x: 280, z: -140, radius: 48, height: 6.2, faction: 'pirate', hasFort: true },
+    { name: 'เกาะราชนาวี Port Royal', x: 290, z: 130, radius: 50, height: 6.5, faction: 'navy', hasFort: true },
+    { name: 'เกาะขุมทรัพย์ (Treasure Island)', x: 430, z: -10, radius: 42, height: 5.5, faction: 'neutral', hasFort: false },
+  ];
+  const sandMat = new THREE.MeshStandardMaterial({ color: 0xdcc084, roughness: 0.94 });
+  const grassIslandMat = new THREE.MeshStandardMaterial({ color: 0x336928, roughness: 0.88 });
+  const stoneFortMat = new THREE.MeshStandardMaterial({ color: 0x7a7266, roughness: 0.86 });
+  const fortresses = [];
+
+  islandSpecs.forEach((isl) => {
+    const ig = new THREE.Group();
+    ig.position.set(isl.x, seaLevel, isl.z);
+
+    const sandCone = new THREE.Mesh(new THREE.CylinderGeometry(isl.radius * 0.68, isl.radius, isl.height * 0.55, 14), sandMat);
+    sandCone.position.y = isl.height * 0.25;
+    ig.add(sandCone);
+
+    const topCap = new THREE.Mesh(new THREE.CylinderGeometry(isl.radius * 0.52, isl.radius * 0.68, isl.height * 0.52, 14), grassIslandMat);
+    topCap.position.y = isl.height * 0.72;
+    ig.add(topCap);
+
+    // Lightweight palm trees around island
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3e26, roughness: 0.9 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.8 });
+    for (let t = 0; t < 12; t++) {
+      const a = (t / 12) * Math.PI * 2 + 0.3;
+      const r = isl.radius * (0.45 + (t % 3) * 0.1);
+      const px = Math.cos(a) * r;
+      const pz = Math.sin(a) * r;
+      const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 8.5, 5), trunkMat);
+      tr.position.set(px, isl.height + 3.2, pz);
+      tr.rotation.z = Math.cos(a) * 0.16;
+      ig.add(tr);
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(3.2, 2.2, 6), leafMat);
+      crown.position.set(px - Math.cos(a) * 0.7, isl.height + 7.6, pz);
+      ig.add(crown);
+    }
+
+    if (barrelProto) {
+      for (let b = 0; b < 4; b++) {
+        const bm = barrelProto.clone(true);
+        bm.position.set(-8 + b * 1.8, isl.height + 0.05, 10);
+        ig.add(bm);
+      }
+    }
+
+    if (isl.faction === 'neutral') {
+      // Golden Treasure Chest glow on Treasure Island!
+      const chest = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.7, 1.6), new THREE.MeshStandardMaterial({ color: 0xffc83b, metalness: 0.85, roughness: 0.25 }));
+      chest.position.set(0, isl.height + 0.85, 0);
+      ig.add(chest);
+      const aura = new THREE.Mesh(new THREE.ConeGeometry(3.5, 28, 10, 1, true), new THREE.MeshBasicMaterial({ color: 0xffe27a, transparent: true, opacity: 0.18, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+      aura.position.set(0, isl.height + 14, 0);
+      ig.add(aura);
+    }
+
+    if (isl.hasFort) {
+      const fortGroup = new THREE.Group();
+      fortGroup.position.set(0, isl.height, 0);
+      const keep = new THREE.Mesh(new THREE.BoxGeometry(26, 9, 26), stoneFortMat);
+      keep.position.y = 4.5;
+      fortGroup.add(keep);
+      [[-13, -13], [13, -13], [-13, 13], [13, 13]].forEach(([tx, tz]) => {
+        const tow = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.8, 13, 8), stoneFortMat);
+        tow.position.set(tx, 6.5, tz);
+        fortGroup.add(tow);
+        if (cannonProto) {
+          const cm = cannonProto.clone(true);
+          cm.position.set(tx, 13.0, tz);
+          cm.rotation.y = Math.atan2(-tx, -tz);
+          fortGroup.add(cm);
+        }
+      });
+      ig.add(fortGroup);
+      fortresses.push({
+        name: isl.name,
+        faction: isl.faction,
+        group: fortGroup,
+        worldPos: new THREE.Vector3(isl.x, seaLevel + isl.height + 5, isl.z),
+        hp: 2600,
+        maxHp: 2600,
+        destroyed: false,
+        fireCooldown: 2.0 + Math.random() * 2.0,
+      });
+    }
+
+    scene.add(ig);
+  });
+
+  // 4. Six Autonomous Sailing Galleons (3 Pirates vs 3 Royal Navy!)
+  const ships = [];
+  const fleetSpecs = [
+    { faction: 'pirate', cx: 270, cz: -75, rX: 75, rZ: 55, speed: 11.2, phase: 0 },
+    { faction: 'pirate', cx: 345, cz: -140, rX: 80, rZ: 60, speed: 9.8, phase: 2.1 },
+    { faction: 'pirate', cx: 235, cz: -15, rX: 55, rZ: 85, speed: 10.6, phase: 4.2 },
+    { faction: 'navy', cx: 275, cz: 70, rX: 75, rZ: 55, speed: 10.8, phase: 1.0 },
+    { faction: 'navy', cx: 350, cz: 120, rX: 80, rZ: 60, speed: 9.5, phase: 3.1 },
+    { faction: 'navy', cx: 245, cz: 10, rX: 55, rZ: 85, speed: 10.2, phase: 5.2 },
+  ];
+  fleetSpecs.forEach((fs) => {
+    const mesh = makeShipMesh(fs.faction);
+    scene.add(mesh);
+    ships.push({
+      ...fs,
+      mesh,
+      hp: 650,
+      maxHp: 650,
+      alive: true,
+      respawnTimer: 0,
+      fireCooldown: 2.5 + Math.random() * 2.5,
+      bobPhase: Math.random() * Math.PI * 2,
+      curPhase: fs.phase,
+    });
+  });
+
+  // Active Naval Cannonballs
+  const cannonballs = [];
+  let battleToastCooldown = 0;
+
+  function fireCannonball(origin, target, ownerFaction) {
+    const dx = target.x - origin.x;
+    const dz = target.z - origin.z;
+    const horiz = Math.hypot(dx, dz) || 1;
+    const speed = 58;
+    const t = horiz / speed;
+    const gravity = 15;
+    const vy = (target.y - origin.y + 0.5 * gravity * t * t) / Math.max(0.25, t);
+
+    const ball = new THREE.Mesh(
+      new THREE.SphereGeometry(0.55, 8, 8),
+      new THREE.MeshBasicMaterial({ color: ownerFaction === 'player' ? 0xffe066 : 0x1c1c1e })
+    );
+    ball.position.copy(origin);
+    scene.add(ball);
+    vfx.spawnSmokePlume(origin, 3, 1.8, 2.5, 0xdcd9d2);
+    cannonballs.push({
+      mesh: ball,
+      ownerFaction,
+      vel: new THREE.Vector3((dx / horiz) * speed, vy, (dz / horiz) * speed),
+      gravity,
+      life: 4.5,
+    });
+  }
+
+  // 5. Player-Summonable & Sailable Royal Flagship!
+  let playerShip = null;
+  let sailingPlayerShip = false;
+
+  function summonOrTogglePlayerShip(playerPos) {
+    if (!playerShip) {
+      playerShip = {
+        mesh: makeShipMesh('player'),
+        pos: new THREE.Vector3(Math.max(148, playerPos.x), seaLevel, Math.abs(playerPos.x) < 120 ? -30 : playerPos.z),
+        yaw: Math.PI / 2,
+        speed: 0,
+        bobPhase: 0,
+      };
+      playerShip.mesh.position.copy(playerShip.pos);
+      scene.add(playerShip.mesh);
+      sailingPlayerShip = true;
+      if (callbacks.showToast) callbacks.showToast('⛵ เสกเรือสำเภาหลวงออกมหาสมุทรแคริบเบียนแล้ว! (W/S แล่น / A/D เลี้ยว / คลิกซ้าย ยิงปืนใหญ่ / N ลงเรือ)');
+      return { boarded: true, pos: playerShip.pos.clone() };
+    }
+    sailingPlayerShip = !sailingPlayerShip;
+    if (sailingPlayerShip && playerPos.distanceTo(playerShip.pos) > 35) {
+      // Teleport ship near player at the harbor/ocean!
+      playerShip.pos.set(Math.max(148, playerPos.x), seaLevel, Math.abs(playerPos.x) < 120 ? -30 : playerPos.z);
+    }
+    if (callbacks.showToast) {
+      callbacks.showToast(sailingPlayerShip
+        ? '⛵ ขึ้นพังงาเรือสำเภาหลวงแล้ว! (W/S แล่น / A/D เลี้ยว / คลิกซ้าย ยิงปืนใหญ่)'
+        : 'ลงจากเรือสำเภาหลวงแล้ว');
+    }
+    return { boarded: sailingPlayerShip, pos: playerShip.pos.clone() };
+  }
+
+  function firePlayerShipBroadsides() {
+    if (!playerShip || !sailingPlayerShip) return;
+    audio.playCannonBoom?.();
+    const rightDir = new THREE.Vector3(Math.cos(playerShip.yaw), 0, -Math.sin(playerShip.yaw));
+    [-1, 1].forEach((side) => {
+      [-3, 3].forEach((off) => {
+        const origin = playerShip.pos.clone()
+          .add(new THREE.Vector3(0, 4.2, 0))
+          .addScaledVector(rightDir, side * 3.8);
+        origin.x += Math.sin(playerShip.yaw) * off;
+        origin.z += Math.cos(playerShip.yaw) * off;
+        const target = origin.clone().addScaledVector(rightDir, side * 85);
+        target.y = seaLevel + 0.5;
+        fireCannonball(origin, target, 'player');
+      });
+    });
+  }
+
+  function getIslandGroundY(x, z) {
+    if (x < 120) return null;
+    for (let i = 0; i < islandSpecs.length; i++) {
+      const isl = islandSpecs[i];
+      const d = Math.hypot(x - isl.x, z - isl.z);
+      if (d < isl.radius) {
+        if (d < isl.radius * 0.52) return seaLevel + isl.height;
+        const t = (d - isl.radius * 0.52) / (isl.radius * 0.48);
+        return seaLevel + isl.height * (1 - t);
+      }
+    }
+    return null;
+  }
+
+  function isInOcean(x, z) {
+    if (x < 126 || x > 620 || z < -420 || z > 420) return false;
+    if (getIslandGroundY(x, z) !== null) return false;
+    // Standing on the Royal Harbor Pier
+    if (x >= 126 && x <= 156 && Math.abs(z + 30) <= 4.2) return false;
+    return true;
+  }
+
+  let oceanPhase = 0;
+  return {
+    seaLevel,
+    harborPos,
+    islandSpecs,
+    ships,
+    fortresses,
+    isInOcean,
+    getIslandGroundY,
+    summonOrTogglePlayerShip,
+    firePlayerShipBroadsides,
+    isSailingPlayerShip: () => sailingPlayerShip,
+    getPlayerShipHelmPos: () => playerShip
+      ? new THREE.Vector3(playerShip.pos.x, playerShip.pos.y + 8.5, playerShip.pos.z)
+      : null,
+    update(dt, playerPos, moveF = 0, moveR = 0) {
+      oceanPhase += dt * 1.1;
+      oceanMat.emissiveIntensity = 0.28 + Math.sin(oceanPhase) * 0.1;
+      battleToastCooldown = Math.max(0, battleToastCooldown - dt);
+
+      // Update Player Flagship sailing
+      if (playerShip) {
+        playerShip.bobPhase += dt * 2.1;
+        if (sailingPlayerShip) {
+          playerShip.yaw -= moveR * dt * 1.25;
+          const targetSpd = moveF * 28;
+          playerShip.speed = THREE.MathUtils.lerp(playerShip.speed, targetSpd, dt * 2.2);
+          const nx = THREE.MathUtils.clamp(playerShip.pos.x + Math.sin(playerShip.yaw) * playerShip.speed * dt, 138, 560);
+          const nz = THREE.MathUtils.clamp(playerShip.pos.z + Math.cos(playerShip.yaw) * playerShip.speed * dt, -340, 340);
+          if (getIslandGroundY(nx, nz) === null) {
+            playerShip.pos.x = nx;
+            playerShip.pos.z = nz;
+          } else {
+            playerShip.speed *= -0.25;
+          }
+        } else {
+          playerShip.speed *= Math.max(0, 1 - dt * 2);
+        }
+        playerShip.mesh.position.set(playerShip.pos.x, seaLevel + Math.sin(playerShip.bobPhase) * 0.35, playerShip.pos.z);
+        playerShip.mesh.rotation.y = playerShip.yaw;
+        playerShip.mesh.rotation.z = Math.sin(playerShip.bobPhase * 0.7) * 0.04;
+      }
+
+      // Autonomous Galleon Patrol & Naval Battles
+      ships.forEach((s) => {
+        if (!s.alive) {
+          s.respawnTimer -= dt;
+          if (s.respawnTimer <= 0) {
+            s.alive = true;
+            s.hp = s.maxHp;
+            s.mesh.visible = true;
+            s.mesh.rotation.x = 0;
+          }
+          return;
+        }
+        s.curPhase += dt * (s.speed / 70);
+        s.bobPhase += dt * 2.0;
+        const nx = s.cx + Math.cos(s.curPhase) * s.rX;
+        const nz = s.cz + Math.sin(s.curPhase) * s.rZ;
+        const tx = -Math.sin(s.curPhase) * s.rX;
+        const tz = Math.cos(s.curPhase) * s.rZ;
+        s.mesh.position.set(nx, seaLevel + Math.sin(s.bobPhase) * 0.38, nz);
+        s.mesh.rotation.y = Math.atan2(tx, tz);
+        s.mesh.rotation.z = Math.cos(s.bobPhase * 0.8) * 0.05;
+
+        s.fireCooldown -= dt;
+        if (s.fireCooldown <= 0) {
+          // Find opposing ship within 115m
+          const foe = ships.find((o) => o.alive && o.faction !== s.faction && o.mesh.position.distanceTo(s.mesh.position) < 115);
+          if (foe) {
+            s.fireCooldown = 3.2 + Math.random() * 2.0;
+            fireCannonball(s.mesh.position.clone().add(new THREE.Vector3(0, 4.5, 0)), foe.mesh.position.clone().add(new THREE.Vector3(0, 3.0, 0)), s.faction);
+            if (battleToastCooldown <= 0 && playerPos.distanceTo(s.mesh.position) < 210) {
+              battleToastCooldown = 14;
+              if (callbacks.showToast) callbacks.showToast('⚔️⛵ สงครามทางทะเลปะทุขึ้น! เรือโจรสลัดกำลังยิงถล่มกองทัพราชนาวีหลวง!');
+            }
+          }
+        }
+      });
+
+      // Coastal Sea Fortresses Fire at Opposing Ships!
+      fortresses.forEach((f) => {
+        if (f.destroyed) return;
+        f.fireCooldown -= dt;
+        if (f.fireCooldown <= 0) {
+          const foe = ships.find((s) => s.alive && s.faction !== f.faction && s.mesh.position.distanceTo(f.worldPos) < 135);
+          if (foe) {
+            f.fireCooldown = 3.6 + Math.random() * 1.8;
+            fireCannonball(f.worldPos.clone().add(new THREE.Vector3(0, 4, 0)), foe.mesh.position.clone().add(new THREE.Vector3(0, 3, 0)), f.faction);
+          }
+        }
+      });
+
+      // Update Cannonballs
+      for (let i = cannonballs.length - 1; i >= 0; i--) {
+        const cb = cannonballs[i];
+        cb.life -= dt;
+        cb.vel.y -= cb.gravity * dt;
+        cb.mesh.position.addScaledVector(cb.vel, dt);
+
+        let hit = false;
+        ships.forEach((s) => {
+          if (hit || !s.alive || s.faction === cb.ownerFaction) return;
+          if (cb.mesh.position.distanceTo(s.mesh.position.clone().add(new THREE.Vector3(0, 4, 0))) < 8.5) {
+            s.hp -= cb.ownerFaction === 'player' ? 220 : 95;
+            vfx.spawnExplosion(cb.mesh.position, 6, false);
+            hit = true;
+            if (s.hp <= 0) {
+              s.alive = false;
+              s.mesh.visible = false;
+              s.respawnTimer = 26;
+              vfx.spawnExplosion(s.mesh.position, 14, true);
+              if (callbacks.onKill) callbacks.onKill({ type: 'ship' });
+              if (callbacks.showToast) {
+                callbacks.showToast(s.faction === 'pirate' ? '🏴‍☠️💥 จมเรือโจรสลัดสำเร็จ!' : '⚓💥 เรือราชนาวีถูกจมลงสู่ก้นทะเล!');
+              }
+            }
+          }
+        });
+        fortresses.forEach((f) => {
+          if (hit || f.destroyed || f.faction === cb.ownerFaction) return;
+          if (cb.mesh.position.distanceTo(f.worldPos) < 16) {
+            f.hp -= cb.ownerFaction === 'player' ? 260 : 80;
+            vfx.spawnExplosion(cb.mesh.position, 8, false);
+            hit = true;
+            if (f.hp <= 0) {
+              f.destroyed = true;
+              f.group.visible = false;
+              vfx.spawnExplosion(f.worldPos, 22, true);
+              if (callbacks.showToast) callbacks.showToast(`🏰💥 ป้อมปราการชายทะเล ${f.name} ถูกถล่มราบคาบ!`);
+            }
+          }
+        });
+        if (cb.mesh.position.y <= seaLevel || cb.life <= 0) {
+          if (cb.mesh.position.y <= seaLevel) {
+            vfx.spawnSmokePlume(cb.mesh.position, 3, 2.2, 2.8, 0xd8f3ff);
+          }
+          hit = true;
+        }
+        if (hit) {
+          scene.remove(cb.mesh);
+          cannonballs.splice(i, 1);
+        }
+      }
+    },
+  };
+}

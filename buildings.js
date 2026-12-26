@@ -4,10 +4,118 @@ import * as THREE from 'three';
 // GRAND HOR KHAM PALACE, ENTERABLE PAVILIONS, BATTLEMENT WALLS,
 // GRAND PALACE GATE & ANCIENT ROYAL CANNONS (ปืนใหญ่โบราณ)
 // ============================================================================
+function createThaiMuralTexture(mode = 'palace') {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+
+  // Rich temple lacquer background
+  const isDevalaya = mode === 'devalaya';
+  const bg = ctx.createLinearGradient(0, 0, 0, 512);
+  if (isDevalaya) {
+    bg.addColorStop(0, '#0f173d');
+    bg.addColorStop(0.5, '#1a2759');
+    bg.addColorStop(1, '#0c1230');
+  } else {
+    bg.addColorStop(0, '#4f0c0c');
+    bg.addColorStop(0.5, '#731414');
+    bg.addColorStop(1, '#3d0909');
+  }
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle gold-leaf aged fresco patina
+  for (let i = 0; i < 650; i++) {
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255, 208, 96, 0.045)' : 'rgba(20, 6, 4, 0.08)';
+    ctx.fillRect(Math.random() * 512, Math.random() * 512, 10 + Math.random() * 18, 6 + Math.random() * 14);
+  }
+
+  // Top & Bottom ornate lotus dado border strips
+  const drawBorder = (yBase) => {
+    ctx.fillStyle = '#c9932c';
+    ctx.fillRect(0, yBase, 512, 4);
+    ctx.fillRect(0, yBase + 46, 512, 4);
+    ctx.fillStyle = isDevalaya ? '#141e4d' : '#3a0808';
+    ctx.fillRect(0, yBase + 4, 512, 42);
+    for (let x = 0; x < 512; x += 32) {
+      ctx.strokeStyle = '#ffd566';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + 16, yBase + 6);
+      ctx.quadraticCurveTo(x + 28, yBase + 22, x + 16, yBase + 44);
+      ctx.quadraticCurveTo(x + 4, yBase + 22, x + 16, yBase + 6);
+      ctx.stroke();
+      ctx.fillStyle = '#ffe58f';
+      ctx.beginPath();
+      ctx.arc(x + 16, yBase + 25, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+  drawBorder(8);
+  drawBorder(454);
+
+  // Repeating Lai Thai Kranok / Prajamyam diamond trellis across main wall
+  ctx.strokeStyle = '#e6b84c';
+  ctx.lineWidth = 2.2;
+  const step = 64;
+  for (let y = 76; y < 440; y += step) {
+    for (let x = 0; x < 512; x += step) {
+      const cx = x + step / 2;
+      const cy = y + step / 2;
+      // Diamond lattice frame
+      ctx.beginPath();
+      ctx.moveTo(cx, y + 4);
+      ctx.lineTo(x + step - 4, cy);
+      ctx.lineTo(cx, y + step - 4);
+      ctx.lineTo(x + 4, cy);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Inner Prajamyam 4-petal lotus star
+      ctx.fillStyle = isDevalaya ? '#ffd86b' : '#f2c14e';
+      for (let p = 0; p < 4; p++) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate((p * Math.PI) / 2);
+        ctx.beginPath();
+        ctx.moveTo(0, -4);
+        ctx.quadraticCurveTo(9, -14, 0, -24);
+        ctx.quadraticCurveTo(-9, -14, 0, -4);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = isDevalaya ? '#7df3ff' : '#b81d1d';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Vertical gilded royal pilasters framing the mural
+  [0, 252, 504].forEach((px) => {
+    ctx.fillStyle = '#d49d35';
+    ctx.fillRect(px, 0, 8, 512);
+    ctx.fillStyle = '#ffea9c';
+    ctx.fillRect(px + 2, 0, 2, 512);
+  });
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 1);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export function createRoyalMaterials(textures, externalTextures = {}) {
+  const palaceMuralTex = createThaiMuralTexture('palace');
+  const devalayaMuralTex = createThaiMuralTexture('devalaya');
   return {
     gold: new THREE.MeshStandardMaterial({ map: textures.goldLeaf, color: 0xffcf54, roughness: 0.24, metalness: 0.88 }),
     crimson: new THREE.MeshStandardMaterial({ color: 0x7d1212, roughness: 0.45, metalness: 0.15 }),
+    palaceMural: new THREE.MeshStandardMaterial({ map: palaceMuralTex, roughness: 0.52, metalness: 0.22 }),
+    devalayaMural: new THREE.MeshStandardMaterial({ map: devalayaMuralTex, roughness: 0.48, metalness: 0.28 }),
     darkWood: new THREE.MeshStandardMaterial({ color: 0x3b180e, roughness: 0.65, metalness: 0.08 }),
     bronze: new THREE.MeshStandardMaterial({ color: 0x4b4232, roughness: 0.35, metalness: 0.85 }),
     whiteWall: new THREE.MeshStandardMaterial({ map: externalTextures.plaster || textures.plaster, color: 0xf6f1e6, roughness: 0.75, metalness: 0.04 }),
@@ -86,20 +194,21 @@ function buildPyatthatRoof(width, depth, tiers, baseY, mats, isGoldSpire = true)
   return roofGroup;
 }
 
-function buildEnterableHallWalls(group, w, h, d, floorY, mats, wallColliders, worldX, worldZ) {
+function buildEnterableHallWalls(group, w, h, d, floorY, mats, wallColliders, worldX, worldZ, wallMatOverride = null) {
+  const wallMat = wallMatOverride || mats.palaceMural || mats.crimson;
   const t = 0.8;
   const doorW = 5.4;
   const doorH = 5.2;
   const sideFrontW = (w - doorW) / 2;
 
-  const back = new THREE.Mesh(new THREE.BoxGeometry(w, h, t), mats.crimson);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(w, h, t), wallMat);
   back.position.set(0, floorY + h / 2, -d / 2);
   back.castShadow = true;
   group.add(back);
   wallColliders.push({ minX: worldX - w / 2, maxX: worldX + w / 2, minZ: worldZ - d / 2 - t, maxZ: worldZ - d / 2 + t });
 
   [-1, 1].forEach((side) => {
-    const sw = new THREE.Mesh(new THREE.BoxGeometry(t, h, d), mats.crimson);
+    const sw = new THREE.Mesh(new THREE.BoxGeometry(t, h, d), wallMat);
     sw.position.set(side * (w / 2), floorY + h / 2, 0);
     sw.castShadow = true;
     group.add(sw);
@@ -112,7 +221,7 @@ function buildEnterableHallWalls(group, w, h, d, floorY, mats, wallColliders, wo
   });
 
   [-1, 1].forEach((side) => {
-    const fw = new THREE.Mesh(new THREE.BoxGeometry(sideFrontW, h, t), mats.crimson);
+    const fw = new THREE.Mesh(new THREE.BoxGeometry(sideFrontW, h, t), wallMat);
     const fx = side * (doorW / 2 + sideFrontW / 2);
     fw.position.set(fx, floorY + h / 2, d / 2);
     fw.castShadow = true;
@@ -121,7 +230,7 @@ function buildEnterableHallWalls(group, w, h, d, floorY, mats, wallColliders, wo
   });
 
   const lintelH = h - doorH;
-  const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW, lintelH, t), mats.crimson);
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW, lintelH, t), wallMat);
   lintel.position.set(0, floorY + doorH + lintelH / 2, d / 2);
   group.add(lintel);
 
@@ -283,7 +392,27 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
       hk.add(rail);
     });
 
-    buildEnterableHallWalls(hk, 22, 9.5, 22, floorY, mats, ownCol, wx, wz);
+    buildEnterableHallWalls(hk, 22, 9.5, 22, floorY, mats, ownCol, wx, wz, mats.palaceMural);
+    // Real Poly Haven Palace Furniture inside Hor Kham!
+    const placeModel = (proto, x, y, z, rotY = 0, scale = 1) => {
+      if (!proto) return null;
+      const m = proto.clone(true);
+      m.position.set(x, y, z);
+      m.rotation.y = rotY;
+      if (scale !== 1) m.scale.multiplyScalar(scale);
+      hk.add(m);
+      return m;
+    };
+    placeModel(extModels.consoleTable, -7.8, floorY, -8.5, 0);
+    placeModel(extModels.consoleTable, 7.8, floorY, -8.5, 0);
+    placeModel(extModels.vase, -7.8, floorY + 1.08, -8.5, 0, 1.0);
+    placeModel(extModels.vase, 7.8, floorY + 1.08, -8.5, 0, 1.0);
+    placeModel(extModels.cabinet, -9.2, floorY, 0, Math.PI / 2, 1.05);
+    placeModel(extModels.cabinet, 9.2, floorY, 0, -Math.PI / 2, 1.05);
+    placeModel(extModels.lantern, -3.2, floorY + 0.02, 7.2, 0, 1.2);
+    placeModel(extModels.lantern, 3.2, floorY + 0.02, 7.2, 0, 1.2);
+    placeModel(extModels.vase, -4.5, floorY, -9.2, 0, 1.35);
+    placeModel(extModels.vase, 4.5, floorY, -9.2, 0, 1.35);
 
     const inCarpet = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.06, 20), mats.carpet);
     inCarpet.position.set(0, floorY + 0.04, 0);
@@ -441,55 +570,38 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
     const base = new THREE.Mesh(new THREE.BoxGeometry(18, floorY, 18), mats.whiteWall);
     base.position.y = floorY / 2;
     pav.add(base);
-    buildEnterableHallWalls(pav, 15, 6.8, 15, floorY, mats, ownCol, wx, wz);
+    buildEnterableHallWalls(pav, 15, 6.8, 15, floorY, mats, ownCol, wx, wz, mats.palaceMural);
     const rug = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.06, 12), mats.carpet);
     rug.position.set(0, floorY + 0.04, 0);
     pav.add(rug);
 
-    // Rich Pavilion Interior Decor: royal daybed, tea table, golden folding screens, lotus vases & lamps
-    const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.55, 2.1), mats.darkWood);
-    bedFrame.position.set(0, floorY + 0.28, -4.2);
-    pav.add(bedFrame);
-    const mattress = new THREE.Mesh(new THREE.BoxGeometry(3.85, 0.22, 1.85), mats.crimson);
-    mattress.position.set(0, floorY + 0.64, -4.2);
-    pav.add(mattress);
-    [-1.4, 1.4].forEach((px) => {
-      const pillow = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.3, 8), mats.gold);
-      pillow.rotation.x = Math.PI / 2;
-      pillow.position.set(px, floorY + 0.88, -4.2);
-      pav.add(pillow);
-    });
-    [[-1.95, -5.1], [1.95, -5.1], [-1.95, -3.3], [1.95, -3.3]].forEach(([px, pz]) => {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.4, 6), mats.gold);
-      post.position.set(px, floorY + 1.2, pz);
-      pav.add(post);
-    });
-    // Low teak tea table with golden tray & teapot
-    const table = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.48, 1.2), mats.darkWood);
-    table.position.set(0, floorY + 0.24, 0.2);
-    pav.add(table);
-    const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.42, 0.08, 10), mats.gold);
-    tray.position.set(0, floorY + 0.52, 0.2);
-    pav.add(tray);
-    const pot = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), mats.gold);
-    pot.position.set(0, floorY + 0.68, 0.2);
-    pav.add(pot);
-    // 2 golden folding screens & lotus vases/lamps
-    [-4.5, 4.5].forEach((sx) => {
-      const screen = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.6, 2.8), mats.gold);
-      screen.position.set(sx, floorY + 1.3, -2.5);
-      screen.rotation.y = sx < 0 ? 0.35 : -0.35;
-      pav.add(screen);
-      const vase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.9, 8), mats.gold);
-      vase.position.set(sx, floorY + 0.45, 3.8);
-      pav.add(vase);
-      const lPost = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.14, 2.5, 6), mats.gold);
-      lPost.position.set(sx * 0.78, floorY + 1.25, 3.8);
-      pav.add(lPost);
-      const lOrb = new THREE.Mesh(new THREE.SphereGeometry(0.19, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffe299 }));
-      lOrb.position.set(sx * 0.78, floorY + 2.62, 3.8);
-      pav.add(lOrb);
-    });
+    // Real Poly Haven Carved Asian Furniture inside Left & Right Pavilions!
+    const putPavModel = (proto, x, y, z, rotY = 0, scale = 1) => {
+      if (!proto) return false;
+      const m = proto.clone(true);
+      m.position.set(x, y, z);
+      m.rotation.y = rotY;
+      if (scale !== 1) m.scale.multiplyScalar(scale);
+      pav.add(m);
+      return true;
+    };
+    const hasRealFurniture = putPavModel(extModels.sofa, 0, floorY, -4.4, 0, 1.15);
+    putPavModel(extModels.teaTable, 0, floorY, -1.2, 0, 1.1);
+    putPavModel(extModels.cabinet, -5.6, floorY, -2.5, Math.PI / 2, 1.0);
+    putPavModel(extModels.cabinet, 5.6, floorY, -2.5, -Math.PI / 2, 1.0);
+    putPavModel(extModels.consoleTable, 0, floorY, -6.2, 0, 1.0);
+    putPavModel(extModels.vase, -4.6, floorY, 3.8, 0, 1.1);
+    putPavModel(extModels.vase, 4.6, floorY, 3.8, 0, 1.1);
+    putPavModel(extModels.lantern, 0, floorY + 0.68, -1.2, 0, 0.9);
+    putPavModel(extModels.lantern, -3.5, floorY, 3.8, 0, 1.1);
+    putPavModel(extModels.lantern, 3.5, floorY, 3.8, 0, 1.1);
+
+    // Minimal fallback only if external GLTF models failed to load
+    if (!hasRealFurniture) {
+      const fbBed = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.6, 1.9), mats.darkWood);
+      fbBed.position.set(0, floorY + 0.3, -4.2);
+      pav.add(fbBed);
+    }
 
     const pLight = null; // Removed extra PointLights for 60 FPS!
     pav.add(buildPyatthatRoof(17.5, 17.5, 5, floorY + 6.8, mats, true));
@@ -764,7 +876,23 @@ export function buildGrandHorKhamComplex(scene, textures, baseY = 0.8, externalA
     trim.position.y = floorY - 0.1;
     dev.add(trim);
 
-    buildEnterableHallWalls(dev, 12, 6.5, 12, floorY, mats, ownCol, wx, wz);
+    buildEnterableHallWalls(dev, 12, 6.5, 12, floorY, mats, ownCol, wx, wz, mats.devalayaMural);
+
+    // Real Poly Haven offering tables, brass vases & lanterns inside Devalaya Shrine!
+    const putDev = (proto, x, y, z, rotY = 0, scale = 1) => {
+      if (!proto) return;
+      const m = proto.clone(true);
+      m.position.set(x, y, z);
+      m.rotation.y = rotY;
+      if (scale !== 1) m.scale.multiplyScalar(scale);
+      dev.add(m);
+    };
+    putDev(extModels.consoleTable, -3.6, floorY, -1.2, Math.PI / 2, 0.95);
+    putDev(extModels.consoleTable, 3.6, floorY, -1.2, -Math.PI / 2, 0.95);
+    putDev(extModels.vase, -3.6, floorY + 1.05, -1.2, 0, 0.95);
+    putDev(extModels.vase, 3.6, floorY + 1.05, -1.2, 0, 0.95);
+    putDev(extModels.lantern, -2.2, floorY, 1.8, 0, 1.15);
+    putDev(extModels.lantern, 2.2, floorY, 1.8, 0, 1.15);
 
     // Prayer red carpet from entrance to altar
     const pCarpet = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.06, 9.2), mats.carpet);

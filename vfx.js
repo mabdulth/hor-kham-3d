@@ -4,7 +4,7 @@ import {
   createRealisticFireCluster,
   createMegaLightningBeamModel,
   createSuryaChakraModel,
-} from './models_fx.js?v=10';
+} from './models_fx.js?v=11';
 
 // ============================================================================
 // REALISTIC VFX ENGINE:
@@ -52,6 +52,7 @@ export class VFXManager {
     this.meteors = []; // Active falling craggy meteors
     this.suryaChakras = []; // Active flying Surya Chakras
     this.nukes = []; // Active nuclear mushroom-cloud detonations
+    this.heavensFX = []; // Active Heavens Opening & golden god-ray ascension sequences
     this.extTextures = {};
     this.elapsed = 0;
   }
@@ -718,6 +719,71 @@ export class VFXManager {
     this.spawnSmokePlume(impactPos, 6, 3.2, 3.0, 0x383e48);
   }
 
+  // Grand Heavens Opening & Deity Ascension VFX (สวรรค์แหวกเปิด แสงทองสาดลงมา!)
+  spawnHeavensOpeningVFX(centerPos) {
+    const group = new THREE.Group();
+    group.position.set(centerPos.x, 0, centerPos.z);
+    this.scene.add(group);
+
+    // 16 huge storm cloud chunks parting violently outward at y = 82m
+    const clouds = [];
+    const cloudMat = new THREE.MeshBasicMaterial({
+      color: 0xdbeafe,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const cl = new THREE.Mesh(new THREE.DodecahedronGeometry(14 + (i % 3) * 4, 1), cloudMat.clone());
+      cl.scale.set(1.6, 0.52, 1.35);
+      cl.position.set(Math.cos(a) * 10, 82 + (i % 2) * 4, Math.sin(a) * 10);
+      group.add(cl);
+      clouds.push({ mesh: cl, angle: a });
+    }
+
+    // 5 colossal golden God-Ray light cones beaming down from parted clouds!
+    const rays = [];
+    const rayConfigs = [
+      { ox: 0, oz: 0, topR: 5.5, botR: 28, op: 0.34 },
+      { ox: -16, oz: -10, topR: 3.2, botR: 16, op: 0.22 },
+      { ox: 16, oz: -10, topR: 3.2, botR: 16, op: 0.22 },
+      { ox: -14, oz: 12, topR: 3.2, botR: 16, op: 0.22 },
+      { ox: 14, oz: 12, topR: 3.2, botR: 16, op: 0.22 },
+    ];
+    rayConfigs.forEach((rc) => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffe88a,
+        transparent: true,
+        opacity: rc.op,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ray = new THREE.Mesh(new THREE.CylinderGeometry(rc.topR, rc.botR, 150, 14, 1, true), mat);
+      ray.position.set(rc.ox, 55, rc.oz);
+      group.add(ray);
+      rays.push({ mesh: ray, mat, baseOp: rc.op });
+    });
+
+    // Rotating celestial golden mandala ring overhead at y = 95m
+    const mandalaMat = new THREE.MeshBasicMaterial({
+      color: 0xffe066,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mandala = new THREE.Mesh(new THREE.TorusGeometry(26, 1.4, 8, 36), mandalaMat);
+    mandala.rotation.x = Math.PI / 2;
+    mandala.position.y = 95;
+    group.add(mandala);
+
+    this.spawnSparks(new THREE.Vector3(centerPos.x, 22, centerPos.z), 55, 34, 0xffe87a);
+    this.heavensFX.push({ group, clouds, rays, mandala, mandalaMat, age: 0, maxAge: 8.5, sparkTimer: 0 });
+  }
+
   // Flying Spinning Surya Chakra (continuous chain explosions along path -> final nuke!)
   spawnFlyingSuryaChakra(origin, dir, speed, maxDist, getGroundYFn, onPathExplode, onFinalNuke) {
     const chakra = createSuryaChakraModel(2.1, this.extTextures);
@@ -798,6 +864,41 @@ export class VFXManager {
         nk.group.traverse((c) => { if (c.geometry) c.geometry.dispose(); });
         this.scene.remove(nk.group);
         this.nukes.splice(i, 1);
+      }
+    }
+
+    // Update Heavens Opening & Deity Ascension VFX
+    for (let i = this.heavensFX.length - 1; i >= 0; i--) {
+      const h = this.heavensFX[i];
+      h.age += dt;
+      const t = Math.min(1, h.age / h.maxAge);
+      const partR = 10 + Math.pow(t, 0.55) * 105;
+      const fade = t > 0.7 ? Math.max(0, 1 - (t - 0.7) / 0.3) : 1;
+
+      h.clouds.forEach((c) => {
+        c.mesh.position.x = Math.cos(c.angle) * partR;
+        c.mesh.position.z = Math.sin(c.angle) * partR;
+        c.mesh.material.opacity = 0.78 * fade;
+      });
+      h.rays.forEach((r, idx) => {
+        r.mat.opacity = r.baseOp * (0.85 + Math.sin(this.elapsed * 5 + idx) * 0.15) * fade;
+      });
+      h.mandala.rotation.z += dt * 0.9;
+      h.mandala.scale.setScalar(0.85 + t * 0.65);
+      h.mandalaMat.opacity = 0.9 * fade;
+
+      h.sparkTimer += dt;
+      if (h.sparkTimer >= 0.25 && t < 0.85) {
+        h.sparkTimer = 0;
+        const sx = h.group.position.x + (Math.random() - 0.5) * 32;
+        const sz = h.group.position.z + (Math.random() - 0.5) * 32;
+        this.spawnSparks(new THREE.Vector3(sx, 12 + Math.random() * 50, sz), 6, 8, 0xffe87a);
+      }
+
+      if (t >= 1) {
+        h.group.traverse((c) => { if (c.geometry) c.geometry.dispose(); });
+        this.scene.remove(h.group);
+        this.heavensFX.splice(i, 1);
       }
     }
 
