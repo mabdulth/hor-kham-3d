@@ -108,20 +108,65 @@ function createThaiMuralTexture(mode = 'palace') {
   return tex;
 }
 
+function createBumpTexture(kind = 'stone', repX = 4, repY = 4) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 256, 256);
+  if (kind === 'roof') {
+    for (let y = 0; y < 256; y += 24) {
+      for (let x = (y / 24) % 2 === 0 ? 0 : -12; x < 256; x += 24) {
+        const g = ctx.createLinearGradient(x, y, x, y + 24);
+        g.addColorStop(0, '#d8d8d8'); g.addColorStop(0.75, '#787878'); g.addColorStop(1, '#262626');
+        ctx.fillStyle = g;
+        ctx.fillRect(x + 1, y + 1, 22, 22);
+      }
+    }
+  } else if (kind === 'gold') {
+    for (let y = 0; y < 256; y += 32) {
+      for (let x = 0; x < 256; x += 32) {
+        ctx.strokeStyle = '#ececec'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(x + 16, y + 3); ctx.lineTo(x + 29, y + 16); ctx.lineTo(x + 16, y + 29); ctx.lineTo(x + 3, y + 16); ctx.closePath(); ctx.stroke();
+        ctx.fillStyle = '#b4b4b4'; ctx.beginPath(); ctx.arc(x + 16, y + 16, 4, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  } else if (kind === 'wood') {
+    for (let y = 0; y < 256; y += 4) {
+      const v = 90 + Math.floor(Math.sin(y * 0.23) * 28 + Math.random() * 24);
+      ctx.fillStyle = `rgb(${v},${v},${v})`; ctx.fillRect(0, y, 256, 4);
+    }
+  } else {
+    for (let i = 0; i < 1800; i++) {
+      const v = 60 + Math.floor(Math.random() * 135);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 3 + Math.random() * 5, 3 + Math.random() * 5);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repX, repY);
+  return t;
+}
+
 export function createRoyalMaterials(textures, externalTextures = {}) {
   const palaceMuralTex = createThaiMuralTexture('palace');
   const devalayaMuralTex = createThaiMuralTexture('devalaya');
+  const bumpGold = createBumpTexture('gold', 3, 3);
+  const bumpRoof = createBumpTexture('roof', 5, 4);
+  const bumpStone = createBumpTexture('stone', 8, 8);
+  const bumpWood = createBumpTexture('wood', 3, 3);
   return {
-    gold: new THREE.MeshStandardMaterial({ map: textures.goldLeaf, color: 0xffcf54, roughness: 0.24, metalness: 0.88 }),
-    crimson: new THREE.MeshStandardMaterial({ color: 0x7d1212, roughness: 0.45, metalness: 0.15 }),
-    palaceMural: new THREE.MeshStandardMaterial({ map: palaceMuralTex, roughness: 0.52, metalness: 0.22 }),
-    devalayaMural: new THREE.MeshStandardMaterial({ map: devalayaMuralTex, roughness: 0.48, metalness: 0.28 }),
-    darkWood: new THREE.MeshStandardMaterial({ color: 0x3b180e, roughness: 0.65, metalness: 0.08 }),
-    bronze: new THREE.MeshStandardMaterial({ color: 0x4b4232, roughness: 0.35, metalness: 0.85 }),
-    whiteWall: new THREE.MeshStandardMaterial({ map: externalTextures.plaster || textures.plaster, color: 0xf6f1e6, roughness: 0.75, metalness: 0.04 }),
-    roofTile: new THREE.MeshStandardMaterial({ map: externalTextures.roof || textures.thaiRoof, color: 0xd9483b, roughness: 0.38, metalness: 0.2 }),
-    carpet: new THREE.MeshStandardMaterial({ color: 0x9c0e14, roughness: 0.85, metalness: 0.05 }),
-    courtyard: new THREE.MeshStandardMaterial({ map: externalTextures.cobble || textures.courtyard, roughness: 0.85, metalness: 0.05 }),
+    gold: new THREE.MeshStandardMaterial({ map: textures.goldLeaf, bumpMap: bumpGold, bumpScale: 0.08, color: 0xffcf54, roughness: 0.22, metalness: 0.9, envMapIntensity: 1.45 }),
+    crimson: new THREE.MeshStandardMaterial({ color: 0x7d1212, bumpMap: bumpWood, bumpScale: 0.04, roughness: 0.42, metalness: 0.16 }),
+    palaceMural: new THREE.MeshStandardMaterial({ map: palaceMuralTex, bumpMap: bumpGold, bumpScale: 0.05, roughness: 0.46, metalness: 0.26, envMapIntensity: 1.15 }),
+    devalayaMural: new THREE.MeshStandardMaterial({ map: devalayaMuralTex, bumpMap: bumpGold, bumpScale: 0.05, roughness: 0.44, metalness: 0.3, envMapIntensity: 1.2 }),
+    darkWood: new THREE.MeshStandardMaterial({ color: 0x3b180e, bumpMap: bumpWood, bumpScale: 0.07, roughness: 0.62, metalness: 0.1 }),
+    bronze: new THREE.MeshStandardMaterial({ color: 0x5c4d38, bumpMap: bumpStone, bumpScale: 0.05, roughness: 0.3, metalness: 0.88, envMapIntensity: 1.3 }),
+    whiteWall: new THREE.MeshStandardMaterial({ map: externalTextures.plaster || textures.plaster, bumpMap: bumpStone, bumpScale: 0.09, color: 0xf6f1e6, roughness: 0.72, metalness: 0.05 }),
+    roofTile: new THREE.MeshStandardMaterial({ map: externalTextures.roof || textures.thaiRoof, bumpMap: bumpRoof, bumpScale: 0.14, color: 0xd9483b, roughness: 0.34, metalness: 0.22, envMapIntensity: 1.1 }),
+    carpet: new THREE.MeshStandardMaterial({ color: 0x9c0e14, bumpMap: bumpStone, bumpScale: 0.03, roughness: 0.82, metalness: 0.06 }),
+    courtyard: new THREE.MeshStandardMaterial({ map: externalTextures.cobble || textures.courtyard, bumpMap: bumpStone, bumpScale: 0.11, roughness: 0.8, metalness: 0.08 }),
   };
 }
 

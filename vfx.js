@@ -4,7 +4,7 @@ import {
   createRealisticFireCluster,
   createMegaLightningBeamModel,
   createSuryaChakraModel,
-} from './models_fx.js?v=18';
+} from './models_fx.js?v=19';
 
 // ============================================================================
 // REALISTIC VFX ENGINE:
@@ -43,6 +43,9 @@ export class VFXManager {
 
     this.sprites = [];
     this.debris = [];
+    this.rubbleChunks = []; // Active physics-driven collapsing building fragments
+    this.settledRuins = []; // Persistent fallen ruins piled inside craters (FIFO capped!)
+    this.dustRings = []; // Expanding ground-hugging dust shockwave rings
     this.bolts = [];
     this.tracers = [];
     this.bloodPools = [];
@@ -485,6 +488,69 @@ export class VFXManager {
     this.bolts.push({ meshes, light, age: 0, maxAge: 0.36, flicker: true });
     this.spawnSparks(target, 32, 22, 0x80f2ff);
     this.spawnSmokePlume(target, 6, 2.8, 3.0, 0x333a44);
+  }
+
+  // REAL PHYSICS BUILDING COLLAPSE: Roof tiles, gilded eaves, plaster blocks & charred beams tumble & pile up!
+  spawnBuildingCollapseRubble(worldPos, radius = 8, isFortress = false) {
+    const count = isFortress ? 30 : 22;
+    const mats = {
+      roof: new THREE.MeshStandardMaterial({ color: 0xb82e24, roughness: 0.55 }),
+      gold: new THREE.MeshStandardMaterial({ color: 0xe6b440, roughness: 0.28, metalness: 0.85 }),
+      wall: new THREE.MeshStandardMaterial({ color: 0xd6cfc2, roughness: 0.88 }),
+      beam: new THREE.MeshStandardMaterial({ color: 0x2a1a12, roughness: 0.92 }),
+    };
+
+    for (let i = 0; i < count; i++) {
+      const kind = i % 4 === 0 ? 'gold' : (i % 4 === 1 ? 'roof' : (i % 4 === 2 ? 'beam' : 'wall'));
+      let geo;
+      if (kind === 'beam') geo = new THREE.BoxGeometry(0.45, 0.38, 2.2 + Math.random() * 1.8);
+      else if (kind === 'roof') geo = new THREE.BoxGeometry(1.4 + Math.random() * 1.1, 0.28, 1.1 + Math.random() * 0.9);
+      else if (kind === 'gold') geo = new THREE.ConeGeometry(0.35 + Math.random() * 0.25, 1.2 + Math.random() * 0.9, 4);
+      else geo = new THREE.BoxGeometry(0.9 + Math.random() * 1.2, 0.7 + Math.random() * 0.9, 0.9 + Math.random() * 1.0);
+
+      const m = new THREE.Mesh(geo, mats[kind]);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      const ang = Math.random() * Math.PI * 2;
+      const dist = Math.random() * Math.min(radius * 0.65, 5.5);
+      m.position.set(
+        worldPos.x + Math.cos(ang) * dist,
+        worldPos.y + Math.random() * 4.5,
+        worldPos.z + Math.sin(ang) * dist
+      );
+      m.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      this.scene.add(m);
+
+      const speed = 5.5 + Math.random() * 11.5;
+      this.rubbleChunks.push({
+        mesh: m,
+        vel: new THREE.Vector3(Math.cos(ang) * speed, 6.5 + Math.random() * 10.5, Math.sin(ang) * speed),
+        rotVel: new THREE.Vector3((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6),
+        bounces: 0,
+        halfH: kind === 'roof' ? 0.16 : 0.36,
+      });
+    }
+
+    // Expanding ground-hugging dust shockwave ring!
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(1.0, 2.2, 28),
+      new THREE.MeshBasicMaterial({ color: 0xc8baa4, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(worldPos.x, this.getGroundY(worldPos.x, worldPos.z) + 0.18, worldPos.z);
+    this.scene.add(ring);
+    this.dustRings.push({ mesh: ring, age: 0, maxAge: 1.4, maxScale: Math.max(8, radius * 1.45) });
+
+    // Dense billowing plaster & smoke dust clouds
+    this.spawnSmokePlume(worldPos, isFortress ? 12 : 8, radius * 0.45, 5.0, 0x9b9184);
+    this.spawnPersistentFirePatch(new THREE.Vector3(worldPos.x, this.getGroundY(worldPos.x, worldPos.z), worldPos.z), 1.4, 8.0);
+  }
+
+  clearSettledRuins() {
+    this.rubbleChunks.forEach((r) => { this.scene.remove(r.mesh); r.mesh.geometry?.dispose(); });
+    this.rubbleChunks = [];
+    this.settledRuins.forEach((m) => { this.scene.remove(m); m.geometry?.dispose(); });
+    this.settledRuins = [];
   }
 
   spawnTracer(start, end, color = 0xffe484, maxAge = 0.14) {
@@ -1070,6 +1136,51 @@ export class VFXManager {
       if (d.life <= 0) {
         this.scene.remove(d.mesh);
         this.debris.splice(i, 1);
+      }
+    }
+
+    // Physics tumbling building rubble -> settles into persistent ruins!
+    for (let i = this.rubbleChunks.length - 1; i >= 0; i--) {
+      const r = this.rubbleChunks[i];
+      r.vel.y -= 26 * dt;
+      r.mesh.position.addScaledVector(r.vel, dt);
+      r.mesh.rotation.x += r.rotVel.x * dt;
+      r.mesh.rotation.y += r.rotVel.y * dt;
+      r.mesh.rotation.z += r.rotVel.z * dt;
+      const fy = this.getGroundY(r.mesh.position.x, r.mesh.position.z) + r.halfH;
+      if (r.mesh.position.y < fy) {
+        r.mesh.position.y = fy;
+        r.vel.y *= -0.28;
+        r.vel.x *= 0.62;
+        r.vel.z *= 0.62;
+        r.rotVel.multiplyScalar(0.55);
+        r.bounces++;
+        if (r.bounces >= 3 || r.vel.lengthSq() < 0.8) {
+          this.settledRuins.push(r.mesh);
+          this.rubbleChunks.splice(i, 1);
+          // Cap persistent ruins at 220 pieces (FIFO) to keep FPS smooth!
+          while (this.settledRuins.length > 220) {
+            const old = this.settledRuins.shift();
+            this.scene.remove(old);
+            old.geometry?.dispose();
+          }
+        }
+      }
+    }
+
+    // Expanding ground-hugging dust shockwave rings
+    for (let i = this.dustRings.length - 1; i >= 0; i--) {
+      const dr = this.dustRings[i];
+      dr.age += dt;
+      const t = dr.age / dr.maxAge;
+      const s = 1 + t * dr.maxScale;
+      dr.mesh.scale.set(s, s, 1);
+      dr.mesh.material.opacity = Math.max(0, (1 - t) * 0.62);
+      if (t >= 1) {
+        this.scene.remove(dr.mesh);
+        dr.mesh.geometry?.dispose();
+        dr.mesh.material?.dispose();
+        this.dustRings.splice(i, 1);
       }
     }
   }

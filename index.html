@@ -6,7 +6,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>มหาศึกหอคำเพลิงพระนาง — 3D Full HD Battle Simulator</title>
-  <link rel="stylesheet" href="style.css?v=18" />
+  <link rel="stylesheet" href="style.css?v=19" />
   <script type="importmap">
     {
       "imports": {
@@ -169,6 +169,14 @@
         <button id="ui-settings-close" class="hud-btn">✕ ปิด</button>
       </div>
       <div class="ui-row">
+        <span>ระดับกราฟิก (เงา/แสง/Bloom)</span>
+        <div class="ui-seg" id="seg-gfx-mode">
+          <button data-val="aaa">AAA สูง</button>
+          <button data-val="balanced">สมดุล</button>
+          <button data-val="fast">ลื่นมือถือ</button>
+        </div>
+      </div>
+      <div class="ui-row">
         <span>ป้ายชื่อตัวละคร 3D</span>
         <div class="ui-seg" id="seg-np-mode">
           <button data-val="important">สำคัญเท่านั้น</button>
@@ -245,6 +253,6 @@
     </div>
   </div>
 
-  <script type="module" src="main.js?v=18"></script>
+  <script type="module" src="main.js?v=19"></script>
 </body>
 </html>

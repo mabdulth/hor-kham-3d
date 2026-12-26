@@ -1,20 +1,24 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { GameAudio } from './audio.js?v=18';
-import { buildGrandHorKhamComplex } from './buildings.js?v=18';
-import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=18';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { GameAudio } from './audio.js?v=19';
+import { buildGrandHorKhamComplex } from './buildings.js?v=19';
+import { EntityManager, createHeadgear, attachThaiWarriorArmor } from './entities.js?v=19';
 import { WildlifeManager } from './wildlife.js';
-import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=18';
-import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=18';
-import { buildCaribbeanWorld } from './caribbean.js?v=18';
-import { buildNarokDimension } from './narok.js?v=18';
+import { buildAyutthayaRiverAndVillage } from './ayutthaya.js?v=19';
+import { buildAyutthayaLivingWorld } from './ayutthaya_life.js?v=19';
+import { buildCaribbeanWorld } from './caribbean.js?v=19';
+import { buildNarokDimension } from './narok.js?v=19';
 import { buildHorseMesh } from './mounts.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { VFXManager } from './vfx.js?v=18';
+import { VFXManager } from './vfx.js?v=19';
 import { createDetailedThaiSword, createDetailedFlintlockGun, createDetailedBow } from './weapons.js?v=2';
-import { loadAllExternalAssets } from './assets_loader.js?v=18';
-import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=18';
+import { loadAllExternalAssets } from './assets_loader.js?v=19';
+import { createSuryaChakraModel, createCosmicSkyDome } from './models_fx.js?v=19';
 
 // ============================================================================
 // 1. FALLBACK PROCEDURAL TEXTURES
@@ -74,11 +78,29 @@ const camera = new THREE.PerspectiveCamera(80, window.innerWidth / window.innerH
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(1); // Locked 1x pixel ratio for silky smooth 60 FPS!
-renderer.shadowMap.enabled = false; // Zero shadow-pass overhead = 10x faster on all GPUs!
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
+renderer.toneMappingExposure = 0.96;
 container.appendChild(renderer.domElement);
+
+// AAA Post-Processing Pipeline (HDR Cinematic Bloom + ACES OutputPass!)
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.18, 0.45, 0.94);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+let bloomEnabled = true;
+
+// Real-Time Sky IBL Reflections (PMREMGenerator — makes gold, brass, water & armor gleam!)
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+pmremGenerator.compileEquirectangularShader();
+const skyEnvScene = new THREE.Scene();
+const skyEnv = new Sky();
+skyEnv.scale.setScalar(200);
+skyEnvScene.add(skyEnv);
+let currentEnvRT = null;
 
 const sky = new Sky();
 sky.scale.setScalar(1000);
@@ -91,14 +113,17 @@ const fog = new THREE.FogExp2(0xd9a878, 0.0018);
 scene.fog = fog;
 
 const sunLight = new THREE.DirectionalLight(0xffcf87, 3.1);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
 sunLight.shadow.camera.near = 10;
 sunLight.shadow.camera.far = 360;
-const shadowD = 140;
+const shadowD = 125;
 sunLight.shadow.camera.left = -shadowD;
 sunLight.shadow.camera.right = shadowD;
 sunLight.shadow.camera.top = shadowD;
 sunLight.shadow.camera.bottom = -shadowD;
 sunLight.shadow.bias = -0.0005;
+sunLight.shadow.normalBias = 0.05;
 scene.add(sunLight);
 
 const hemiLight = new THREE.HemisphereLight(0xffdfb0, 0x2c3b22, 0.9);
@@ -332,7 +357,8 @@ const audio = new GameAudio();
 const vfx = new VFXManager(scene, getWalkableGroundY);
 audio.onLyricChange = (line) => { songLyric.textContent = line; };
 
-const defaultUiPrefs = { npMode: 'important', npScale: 1.0, toast: true, hints: true, voice: true, minimal: false };
+const _isTouchDefault = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+const defaultUiPrefs = { gfxMode: _isTouchDefault ? 'balanced' : 'aaa', npMode: 'important', npScale: 1.0, toast: true, hints: true, voice: true, minimal: false };
 let uiPrefs = { ...defaultUiPrefs };
 try {
   const saved = JSON.parse(localStorage.getItem('horkham_ui_prefs') || 'null');
@@ -343,7 +369,39 @@ function saveUiPrefs() {
   try { localStorage.setItem('horkham_ui_prefs', JSON.stringify(uiPrefs)); } catch {}
 }
 
+function applyGraphicsQuality(mode = 'aaa') {
+  if (mode === 'aaa') {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.shadowMap.enabled = true;
+    sunLight.castShadow = true;
+    if (sunLight.shadow.mapSize.x !== 2048) {
+      sunLight.shadow.mapSize.set(2048, 2048);
+      sunLight.shadow.map?.dispose();
+      sunLight.shadow.map = null;
+    }
+    bloomEnabled = true;
+  } else if (mode === 'balanced') {
+    renderer.setPixelRatio(1);
+    renderer.shadowMap.enabled = true;
+    sunLight.castShadow = true;
+    if (sunLight.shadow.mapSize.x !== 1024) {
+      sunLight.shadow.mapSize.set(1024, 1024);
+      sunLight.shadow.map?.dispose();
+      sunLight.shadow.map = null;
+    }
+    bloomEnabled = false;
+  } else {
+    renderer.setPixelRatio(1);
+    renderer.shadowMap.enabled = false;
+    sunLight.castShadow = false;
+    bloomEnabled = false;
+  }
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(window.innerWidth, window.innerHeight);
+}
+
 function applyUiPrefs() {
+  applyGraphicsQuality(uiPrefs.gfxMode || 'aaa');
   audio.setVoiceEnabled(uiPrefs.voice);
   if (entities?.applyNameplateSettings) {
     entities.applyNameplateSettings(uiPrefs.npMode, uiPrefs.npScale);
@@ -351,6 +409,7 @@ function applyUiPrefs() {
   hud?.classList.toggle('minimal-hud', !!uiPrefs.minimal);
   hud?.classList.toggle('hide-hints', !uiPrefs.hints);
   if (!uiPrefs.toast) eventToast.classList.add('hidden');
+  document.querySelectorAll('#seg-gfx-mode button').forEach((b) => b.classList.toggle('active', b.dataset.val === (uiPrefs.gfxMode || 'aaa')));
   document.querySelectorAll('#seg-np-mode button').forEach((b) => b.classList.toggle('active', b.dataset.val === uiPrefs.npMode));
   document.querySelectorAll('#seg-np-size button').forEach((b) => b.classList.toggle('active', Number(b.dataset.val) === Number(uiPrefs.npScale)));
   const setT = (id, val) => {
@@ -1045,9 +1104,12 @@ function damageSpecificBuilding(b, dmg, hitPos, silentBatch = false, tier = 'nor
     if (!silentBatch) {
       audio.playExplosion(true);
       vfx.spawnExplosion(b.worldPos, b.radius * 1.15, true);
+      vfx.spawnBuildingCollapseRubble?.(b.worldPos, b.radius, !!b.isFortressWall);
       createTerrainCrater(b.worldPos, Math.min(10, b.radius * 0.75), 1.6);
       shakeIntensity = Math.max(shakeIntensity, 1.25);
       showToast(b === palace.cityGateRec ? '🚪 ประตูเมืองหอคำถูกทำลายแล้ว! กองทัพบุกเข้าเมือง!' : `💥 ${b.name} พังทลายระเบิดเป็นจุณ!`);
+    } else if (vfx.spawnBuildingCollapseRubble) {
+      vfx.spawnBuildingCollapseRubble(b.worldPos, Math.min(8, b.radius), !!b.isFortressWall);
     }
   } else if (!silentBatch) {
     vfx.spawnSparks(hitPos || b.worldPos, 8, 9, 0xffaa33);
@@ -1186,6 +1248,7 @@ function resetTerrainAndTrees() {
     instCanopy2.instanceMatrix.needsUpdate = true;
   }
   if (ayutthaya?.resetMoat) ayutthaya.resetMoat();
+  if (vfx?.clearSettledRuins) vfx.clearSettledRuins();
   craterWaterPools.forEach((p) => { scene.remove(p.mesh); p.mesh.geometry.dispose(); });
   craterWaterPools.length = 0;
   destroyedTrees = 0;
@@ -1545,6 +1608,16 @@ function applyPreset(key) {
   u['turbidity'].value = p.turbidity; u['rayleigh'].value = p.rayleigh; u['mieCoefficient'].value = p.mie; u['mieDirectionalG'].value = 0.82;
   const sunVec = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - p.elevation), THREE.MathUtils.degToRad(p.azimuth));
   u['sunPosition'].value.copy(sunVec);
+  // Rebake real-time sky IBL reflection cubemap so gold, brass, water & armor reflect the current sky!
+  try {
+    const eu = skyEnv.material.uniforms;
+    eu['turbidity'].value = p.turbidity; eu['rayleigh'].value = p.rayleigh; eu['mieCoefficient'].value = p.mie; eu['mieDirectionalG'].value = 0.82;
+    eu['sunPosition'].value.copy(sunVec);
+    const nextRT = pmremGenerator.fromScene(skyEnvScene, 0.04);
+    if (currentEnvRT) currentEnvRT.dispose();
+    currentEnvRT = nextRT;
+    scene.environment = currentEnvRT.texture;
+  } catch {}
   sunLight.position.copy(sunVec).multiplyScalar(140); sunLight.color.setHex(p.sunColor); sunLight.intensity = p.sunInt;
   hemiLight.color.setHex(p.hemiSky); hemiLight.groundColor.setHex(p.hemiGround); hemiLight.intensity = p.hemiInt;
   fog.color.setHex(p.fogColor); fog.density = p.fogDensity; renderer.toneMappingExposure = p.exposure;
@@ -1732,6 +1805,9 @@ document.getElementById('hud-btn-ui-mini')?.addEventListener('click', openUiSett
 document.getElementById('btn-ui-settings')?.addEventListener('click', openUiSettings);
 document.getElementById('ui-settings-close')?.addEventListener('click', closeUiSettings);
 uiPanel?.addEventListener('click', (e) => { if (e.target === uiPanel) closeUiSettings(); });
+document.querySelectorAll('#seg-gfx-mode button').forEach((b) => {
+  b.addEventListener('click', () => { uiPrefs.gfxMode = b.dataset.val; saveUiPrefs(); applyUiPrefs(); });
+});
 document.querySelectorAll('#seg-np-mode button').forEach((b) => {
   b.addEventListener('click', () => { uiPrefs.npMode = b.dataset.val; saveUiPrefs(); applyUiPrefs(); });
 });
@@ -1935,6 +2011,8 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(window.innerWidth, window.innerHeight);
+  bloomPass.setSize(window.innerWidth, window.innerHeight);
 });
 
 function hitsWall(x, z, playerY = 1.8) {
@@ -2372,7 +2450,11 @@ function animate() {
     tpAvatar.group.visible = false;
   }
 
-  renderer.render(scene, camera);
+  if (bloomEnabled && composer) {
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
+  }
 
   if (restoreCamAfterRender) {
     camera.position.copy(_savedCamPos);
